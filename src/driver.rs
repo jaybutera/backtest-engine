@@ -669,6 +669,7 @@ fn run_replay(args: ReplayArgs, factories: &[&dyn StrategyFactory]) {
         })
     };
 
+    eprintln!("{}", crate::liquidity::experiment_counters());
     let mut trace_stats: Vec<(String, AssetStats)> = Vec::new();
     let mut traders: Vec<PaperTrader> = Vec::with_capacity(finished.len());
     for (pt, st) in finished {

@@ -30,6 +30,28 @@ use crate::models::{tf_id, tf_name, Candle, Direction};
 use crate::structure::{BarZones, MsEvent, MsPoint, Structure, StructureCfg};
 use crate::trace::{cmp_row, TraceHandle, TraceSink};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+/// EXPERIMENT counters, summed over every asset of the run.
+pub static X_LOW_SIG_KILLS: AtomicU64 = AtomicU64::new(0);
+pub static X_POKE_KILLS: AtomicU64 = AtomicU64::new(0);
+pub static X_POKE_KILLS_LOW: AtomicU64 = AtomicU64::new(0);
+pub static X_BEYOND_FRESH: AtomicU64 = AtomicU64::new(0);
+pub static X_BEYOND_MOVED: AtomicU64 = AtomicU64::new(0);
+pub static X_BEYOND_NO_READTHROUGH: AtomicU64 = AtomicU64::new(0);
+pub static X_LEVELS_BORN: AtomicU64 = AtomicU64::new(0);
+pub static X_MERGES: AtomicU64 = AtomicU64::new(0);
+pub static X_SWEEPS: AtomicU64 = AtomicU64::new(0);
+pub static X_SWEEPS_ELIGIBLE_SWING_LTF: AtomicU64 = AtomicU64::new(0);
+
+pub fn experiment_counters() -> String {
+    format!(
+        "XSTATS low_sig_kills={} poke_kills_eligible={} poke_kills_low={} beyond_fresh={} beyond_moved={} beyond_no_readthrough={} levels_born={} merges={} sweeps={}",
+        X_LOW_SIG_KILLS.load(Relaxed), X_POKE_KILLS.load(Relaxed), X_POKE_KILLS_LOW.load(Relaxed),
+        X_BEYOND_FRESH.load(Relaxed), X_BEYOND_MOVED.load(Relaxed), X_BEYOND_NO_READTHROUGH.load(Relaxed),
+        X_LEVELS_BORN.load(Relaxed), X_MERGES.load(Relaxed), X_SWEEPS.load(Relaxed),
+    )
+}
 
 /// Numbers as a script writes them: an integer where a float is expected
 /// (or the reverse) is accepted, since Rhai literals and TOML values do
@@ -188,6 +210,12 @@ pub struct LevelsCfg {
     /// Levels of one side within `atr * cluster_atr_tolerance` merge.
     #[serde(deserialize_with = "lenient::f64")]
     pub cluster_atr_tolerance: f64,
+    /// EXPERIMENT (rule 2): what an incoming level printed BEYOND an active
+    /// level within tolerance does. "" merges as before; "fresh" spends the
+    /// old level and starts a new one at touch 1; "extreme" merges and moves
+    /// the level's price to the incoming extreme.
+    #[serde(default)]
+    pub cluster_beyond: String,
     /// A level expires once its decay counter reaches this (kept in single
     /// precision, as a counter of base bars).
     #[serde(deserialize_with = "lenient::f64")]
@@ -225,6 +253,14 @@ pub struct SweepCfg {
     /// Levels below this significance are never swept.
     #[serde(default, deserialize_with = "lenient::f64")]
     pub min_level_sig: f64,
+    /// EXPERIMENT (rule 1): a bar that crosses a level below `min_level_sig`
+    /// consumes it for that view, with no sweep.
+    #[serde(default)]
+    pub consume_low_sig: bool,
+    /// EXPERIMENT (rule 3): a bar that trades through a level without
+    /// clearing the noise line consumes it for that view, with no sweep.
+    #[serde(default)]
+    pub consume_on_poke: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1230,12 +1266,36 @@ impl Scanner {
         if atr > 0.0 {
             let tol = atr * self.cfg.levels.cluster_atr_tolerance;
             // Same list: the cluster merge.
-            let hit = self.lists[si]
-                .levels
-                .iter()
-                .position(|l| l.status == Status::Active && l.side == side && (l.price - price).abs() <= tol);
-            if let Some(i) = hit {
-                return self.merge_into(si, i, price, source, tf, touch, ts, tol);
+            let beyond_mode = match self.cfg.levels.cluster_beyond.as_str() {
+                "fresh" => 1,
+                "extreme" => 2,
+                _ => 0,
+            };
+            let is_beyond = move |lp: f64| match side {
+                Side::Bsl => price > lp,
+                Side::Ssl => price < lp,
+            };
+            loop {
+                let hit = self.lists[si]
+                    .levels
+                    .iter()
+                    .position(|l| l.status == Status::Active && l.side == side && (l.price - price).abs() <= tol);
+                let Some(i) = hit else { break };
+                let lp = self.lists[si].levels[i].price;
+                if beyond_mode == 1 && is_beyond(lp) {
+                    // The incoming extreme printed through this level: its
+                    // stops are taken. Spend it and look again.
+                    self.lists[si].levels[i].status = Status::Spent;
+                    X_BEYOND_FRESH.fetch_add(1, Relaxed);
+                    continue;
+                }
+                let id = self.merge_into(si, i, price, source, tf, touch, ts, tol);
+                X_MERGES.fetch_add(1, Relaxed);
+                if beyond_mode == 2 && is_beyond(lp) {
+                    self.lists[si].levels[i].price = price;
+                    X_BEYOND_MOVED.fetch_add(1, Relaxed);
+                }
+                return id;
             }
             // Longer lists, longest first (session first of all): this
             // timeframe's view already reads a level there, so the new one is
@@ -1250,6 +1310,12 @@ impl Scanner {
                         .iter()
                         .find(|l| l.live_for(tf) && l.side == side && (l.price - price).abs() <= tol);
                     if let Some(l) = hit {
+                        if beyond_mode != 0 && is_beyond(l.price) {
+                            // Printed through the longer level: not the same
+                            // resting liquidity, so it is its own level.
+                            X_BEYOND_NO_READTHROUGH.fetch_add(1, Relaxed);
+                            continue;
+                        }
                         let id = l.id;
                         self.trace_read_through(l, price, source, tf, list, tol);
                         return id;
@@ -1259,6 +1325,7 @@ impl Scanner {
         }
         let id = self.next_level_id;
         self.next_level_id += 1;
+        X_LEVELS_BORN.fetch_add(1, Relaxed);
         let sig = self.significance(source, tf, touch);
         self.lists[si].levels.push(Level {
             id,
@@ -1785,6 +1852,8 @@ impl Scanner {
         let min_cross = atr * self.cfg.sweep.noise_atr;
         let min_sig = self.cfg.sweep.min_level_sig;
         let max_multi = self.cfg.sweep.max_multi_candle;
+        let kill_low = self.cfg.sweep.consume_low_sig;
+        let kill_poke = self.cfg.sweep.consume_on_poke;
         let ts = secs(c);
         let tf = c.timeframe;
         let span = self.span_of(tf);
@@ -1800,7 +1869,24 @@ impl Scanner {
                     }
                     (l.id, l.side, l.price, l.sig, l.developing)
                 };
+                let touched = match side {
+                    Side::Bsl => c.high > lprice,
+                    Side::Ssl => c.low < lprice,
+                };
                 if sig < min_sig {
+                    if kill_low {
+                        let beyond_noise = match side {
+                            Side::Bsl => c.high > lprice + min_cross,
+                            Side::Ssl => c.low < lprice - min_cross,
+                        };
+                        if beyond_noise {
+                            self.mark_swept(si, idx, tf);
+                            X_LOW_SIG_KILLS.fetch_add(1, Relaxed);
+                        } else if kill_poke && touched {
+                            self.mark_swept(si, idx, tf);
+                            X_POKE_KILLS_LOW.fetch_add(1, Relaxed);
+                        }
+                    }
                     continue;
                 }
                 let (crossed, extreme) = match side {
@@ -1809,6 +1895,11 @@ impl Scanner {
                 };
                 let key = (lid, tf);
                 if !crossed {
+                    if kill_poke && touched && !self.developing.contains_key(&key) {
+                        self.mark_swept(si, idx, tf);
+                        X_POKE_KILLS.fetch_add(1, Relaxed);
+                        continue;
+                    }
                     if dev_count == 0 {
                         continue;
                     }
@@ -1922,6 +2013,7 @@ impl Scanner {
             }
         }
         sweeps.sort_by_key(|s| s.level_id);
+        X_SWEEPS.fetch_add(sweeps.len() as u64, Relaxed);
         sweeps
     }
 
@@ -3551,11 +3643,14 @@ mod tests {
                 decay_every: 1,
                 prune_every: 1000,
                 tf_minutes: HashMap::new(),
+                cluster_beyond: String::new(),
             },
             sweep: SweepCfg {
                 noise_atr: 0.0,
                 max_multi_candle: 3,
                 min_level_sig: 0.0,
+                consume_low_sig: false,
+                consume_on_poke: false,
             },
             sessions: SessionsCfg::default(),
             equal_levels: None,
