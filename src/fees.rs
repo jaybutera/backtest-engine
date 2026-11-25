@@ -127,6 +127,40 @@ static CONTRACTS: LazyLock<Mutex<HashMap<String, ContractSpec>>> =
 static CONTRACTS_FULL: LazyLock<Mutex<HashMap<String, ContractSpec>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// Minimum price increment per asset, keyed by asset name. Empty = no asset
+/// has a tick, and nothing is rounded.
+static TICKS: LazyLock<Mutex<HashMap<String, f64>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Register the minimum price increment of an asset's contract (0.25 for an
+/// index future quoted in quarter points). The driver hands the table to each
+/// trader, which then places the asset's orders on that grid and gives the
+/// tick-denominated fill-lens knobs (`limit_through_ticks`,
+/// `stop_slip_ticks`) a unit.
+pub fn register_tick(asset: &str, tick: f64) {
+    TICKS.lock().unwrap().insert(asset.to_string(), tick);
+}
+
+/// Every registered `(asset, tick size)`.
+pub fn registered_ticks() -> Vec<(String, f64)> {
+    TICKS.lock().unwrap().iter().map(|(k, v)| (k.clone(), *v)).collect()
+}
+
+/// `px` moved to the nearest multiple of `tick`.
+///
+/// A price already on the grid is returned bit for bit: fills are decided by
+/// comparing an order's price with a bar's, and `(px / tick).round() * tick`
+/// can land one ulp off the price the bar carries, which turns an exact touch
+/// into a miss. A price that does move is snapped to nine decimals for the
+/// same reason, so it equals the double a data file holds for that price.
+pub fn round_to_tick(px: f64, tick: f64) -> f64 {
+    let on_grid = (px / tick).round() * tick;
+    if (on_grid - px).abs() <= tick * 1e-6 {
+        return px;
+    }
+    (on_grid * 1e9).round() / 1e9
+}
+
 /// Register a contract spec for an asset under the `Futures` schedule.
 ///
 /// Look the numbers up in your broker's published rate card; a guessed fee is
@@ -170,6 +204,7 @@ pub fn clear_registrations() {
     CONTRACTS.lock().unwrap().clear();
     CONTRACTS_FULL.lock().unwrap().clear();
     RATES.lock().unwrap().clear();
+    TICKS.lock().unwrap().clear();
 }
 
 /// Per-asset proportional rate overrides. Empty = every asset pays
@@ -261,6 +296,21 @@ pub fn fee_in_r_side(asset_id: u16, entry: f64, stop: f64, entry_side: EntryFeeS
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prices_round_to_the_nearest_tick() {
+        assert!((round_to_tick(4683.37, 0.25) - 4683.25).abs() < 1e-9);
+        assert!((round_to_tick(4683.38, 0.25) - 4683.5).abs() < 1e-9);
+        assert!((round_to_tick(29.1234, 0.005) - 29.125).abs() < 1e-9);
+        // On-grid prices come back untouched, and a moved price is the same
+        // double a data file would hold, so equality with a bar's price holds.
+        for px in [23.77_f64, 4683.5, 71.03, 29.125, 18954.75] {
+            let tick = if px < 100.0 { 0.005 } else { 0.25 };
+            assert_eq!(round_to_tick(px, tick).to_bits(), px.to_bits());
+        }
+        assert_eq!(round_to_tick(23.7712, 0.005).to_bits(), 23.77_f64.to_bits());
+        assert_eq!(round_to_tick(71.034, 0.01).to_bits(), 71.03_f64.to_bits());
+    }
     use crate::models::asset_id;
 
     /// Every test drives the process-global schedule and registration tables,

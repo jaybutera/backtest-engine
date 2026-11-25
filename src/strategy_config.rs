@@ -110,6 +110,9 @@ const FILL_KEYS: &[&str] = &[
     "entry_slippage_r",
     "intrabar_stop_first",
     "exit_gap_at_open",
+    "limit_through_ticks",
+    "stop_slip_ticks",
+    "fill_bar_stop",
     "rest_min_lead_secs",
     "tick_chase",
 ];
@@ -143,6 +146,7 @@ fn default_scale() -> f64 {
 /// point_value = 5.0      # dollars per one point of price, per contract
 /// round_turn = 1.90      # all-in fee per contract, in and out
 /// schedule = "futures"   # or "futures_full"; default "futures"
+/// tick_size = 0.25       # optional: minimum price increment
 /// ```
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -152,6 +156,9 @@ struct ContractEntry {
     round_turn: f64,
     #[serde(default = "default_contract_schedule")]
     schedule: String,
+    /// Minimum price increment. Optional: without it the asset's orders are
+    /// not rounded and the tick-denominated fill knobs do nothing for it.
+    tick_size: Option<f64>,
 }
 
 fn default_contract_schedule() -> String {
@@ -167,6 +174,8 @@ pub struct ContractSpecEntry {
     /// `"futures"` or `"futures_full"` — which flat schedule this spec
     /// belongs to.
     pub schedule: String,
+    /// Minimum price increment, when declared.
+    pub tick_size: Option<f64>,
 }
 
 /// A resolved data-source override for one asset, ready to feed the loader.
@@ -211,6 +220,12 @@ struct FillParams {
     /// Exit gapped stops and targets at the bar's open. See
     /// `ResolvedFill::exit_gap_at_open`.
     exit_gap_at_open: Option<bool>,
+    /// See `ResolvedFill::limit_through_ticks`.
+    limit_through_ticks: Option<u32>,
+    /// See `ResolvedFill::stop_slip_ticks`.
+    stop_slip_ticks: Option<f64>,
+    /// See `ResolvedFill::fill_bar_stop`.
+    fill_bar_stop: Option<bool>,
     entry_fill_mode: Option<String>,
     chase_r: Option<f64>,
     chase_requires_seed: Option<bool>,
@@ -241,6 +256,23 @@ pub struct ResolvedFill {
     /// default: every existing lens prices a gapped stop at the stop. See
     /// `PaperTrader::exit_gap_at_open`.
     pub exit_gap_at_open: bool,
+    /// Limit model: a resting limit (the entry, and the target of an open
+    /// position) fills only when the bar trades this many ticks THROUGH its
+    /// price. 0 (default) fills on a touch, which assumes the order was first
+    /// in the queue at that price. Needs the asset's `[[contract]] tick_size`;
+    /// an asset without one fills on a touch. A bar that OPENS at or through
+    /// the price still fills (see `exit_gap_at_open` for targets).
+    pub limit_through_ticks: u32,
+    /// A stop-loss exit fills this many ticks worse than the stop price (a
+    /// stop becomes a market order when it triggers). Applied on top of a gap
+    /// exit at the open. 0 (default) = at the stop. Needs `tick_size`.
+    pub stop_slip_ticks: f64,
+    /// Limit model: a position filled on a bar whose range also reaches its
+    /// stop is stopped out on that bar. Price passes the entry on its way to
+    /// the stop, so the order of the two is not in doubt. `false` (default)
+    /// leaves a fresh fill untouched until the next bar, which lets such a
+    /// trade survive when the next bar opens back inside.
+    pub fill_bar_stop: bool,
     pub entry_fill_mode: String,
     pub chase_r: f64,
     pub chase_requires_seed: bool,
@@ -287,6 +319,9 @@ impl ResolvedFill {
             entry_slippage_r: 0.0,
             intrabar_stop_first: true,
             exit_gap_at_open: false,
+            limit_through_ticks: 0,
+            stop_slip_ticks: 0.0,
+            fill_bar_stop: false,
             entry_fill_mode: "limit".to_string(),
             chase_r: 0.1,
             chase_requires_seed: true,
@@ -328,6 +363,9 @@ pub fn load_fill(path: &Path) -> Result<ResolvedFill, String> {
         entry_slippage_r: p.entry_slippage_r.unwrap_or(d.entry_slippage_r),
         intrabar_stop_first: p.intrabar_stop_first.unwrap_or(d.intrabar_stop_first),
         exit_gap_at_open: p.exit_gap_at_open.unwrap_or(d.exit_gap_at_open),
+        limit_through_ticks: p.limit_through_ticks.unwrap_or(d.limit_through_ticks),
+        stop_slip_ticks: p.stop_slip_ticks.unwrap_or(d.stop_slip_ticks),
+        fill_bar_stop: p.fill_bar_stop.unwrap_or(d.fill_bar_stop),
         entry_fill_mode: p.entry_fill_mode.unwrap_or(d.entry_fill_mode),
         chase_r: p.chase_r.unwrap_or(d.chase_r),
         chase_requires_seed: p.chase_requires_seed.unwrap_or(d.chase_requires_seed),
@@ -731,6 +769,7 @@ pub fn load_strategy(path: &Path, context: Context) -> Result<ResolvedStrategy, 
             point_value: c.point_value,
             round_turn: c.round_turn,
             schedule: c.schedule,
+            tick_size: c.tick_size,
         })
         .collect();
     for c in &contracts {
@@ -742,6 +781,15 @@ pub fn load_strategy(path: &Path, context: Context) -> Result<ResolvedStrategy, 
                 c.asset,
                 c.schedule
             ));
+        }
+        if let Some(t) = c.tick_size {
+            if !t.is_finite() || t <= 0.0 {
+                return Err(format!(
+                    "strategy config {}: [[contract]] for {} needs tick_size > 0",
+                    path.display(),
+                    c.asset
+                ));
+            }
         }
         if !c.point_value.is_finite() || c.point_value <= 0.0 || c.round_turn < 0.0 {
             return Err(format!(
@@ -895,6 +943,39 @@ rr = 2.0
         assert_eq!(r.contracts[1].schedule, "futures_full");
         // Mixed micro/full declarations imply the micro schedule.
         assert_eq!(r.params.get_str("fee_schedule"), "futures");
+    }
+
+    #[test]
+    fn a_contract_may_declare_its_tick_and_the_fill_lens_its_venue_knobs() {
+        let d = tmpdir("ticks");
+        let p = write_tmp(
+            &d,
+            "s.toml",
+            "[[contract]]\nasset = \"Y\"\npoint_value = 50.0\nround_turn = 4.3\ntick_size = 0.25\n\
+             [[contract]]\nasset = \"Z\"\npoint_value = 5.0\nround_turn = 1.9\n",
+        );
+        let r = load_strategy(&p, Context::Replay).unwrap();
+        assert_eq!(r.contracts[0].tick_size, Some(0.25));
+        assert_eq!(r.contracts[1].tick_size, None);
+        let bad = write_tmp(
+            &d,
+            "bad.toml",
+            "[[contract]]\nasset = \"Y\"\npoint_value = 50.0\nround_turn = 4.3\ntick_size = 0.0\n",
+        );
+        assert!(load_strategy(&bad, Context::Replay).unwrap_err().contains("tick_size"));
+        let f = write_tmp(
+            &d,
+            "f.toml",
+            "[fill]\nlimit_through_ticks = 1\nstop_slip_ticks = 1.5\nfill_bar_stop = true\n",
+        );
+        let fill = load_fill(&f).unwrap();
+        assert_eq!(fill.limit_through_ticks, 1);
+        assert_eq!(fill.stop_slip_ticks, 1.5);
+        assert!(fill.fill_bar_stop);
+        let dflt = ResolvedFill::builtin_default();
+        assert_eq!(dflt.limit_through_ticks, 0);
+        assert_eq!(dflt.stop_slip_ticks, 0.0);
+        assert!(!dflt.fill_bar_stop);
     }
 
     #[test]
