@@ -175,6 +175,19 @@ pub struct PaperTrader {
     /// through the stop is a stop exit at the open even if the bar also
     /// reached the target.
     pub exit_gap_at_open: bool,
+    /// Ticks a bar must trade THROUGH a resting limit (entry or target) to
+    /// fill it; 0 = a touch fills. See `ResolvedFill::limit_through_ticks`.
+    pub limit_through_ticks: u32,
+    /// Ticks of slippage on a stop-loss exit. See
+    /// `ResolvedFill::stop_slip_ticks`.
+    pub stop_slip_ticks: f64,
+    /// Stop a fresh fill on its own bar when that bar reaches the stop. See
+    /// `ResolvedFill::fill_bar_stop`.
+    pub fill_bar_stop: bool,
+    /// Minimum price increment per asset. An asset present here has its
+    /// orders rounded to the grid at placement; absent = no rounding, and the
+    /// tick-denominated knobs above do nothing for it.
+    pub tick_sizes: HashMap<u16, f64>,
     // ─── Hybrid entry-fill model ──────────────────────────────────────────────
     /// `false` (default) = the pure resting-limit model (`fill_action`, honoring
     /// `allow_signal_bar_fill`/`entry_slippage_r`). `true` = the live-faithful
@@ -889,6 +902,10 @@ impl PaperTrader {
             entry_slippage_r: 0.0,
             intrabar_stop_first: true,
             exit_gap_at_open: false,
+            limit_through_ticks: 0,
+            stop_slip_ticks: 0.0,
+            fill_bar_stop: false,
+            tick_sizes: HashMap::new(),
             // Hybrid fill model OFF by default → limit model behavior unchanged.
             hybrid_fill: false,
             // Tick fill model OFF by default → OHLC behavior unchanged.
@@ -1043,6 +1060,24 @@ impl PaperTrader {
     /// `evaluate` so the skip bookkeeping and the placement mechanics stay
     /// separable.
     fn place_order(&mut self, opp: &Opportunity, take: &TakeParams) -> Option<PaperTrade> {
+        // A venue accepts prices only on the contract's tick grid. With a
+        // tick registered, the order is the plan rounded to it; a plan whose
+        // entry and stop round to the same price cannot be an order.
+        let rounded;
+        let take = match self.tick_sizes.get(&opp.asset).copied() {
+            Some(tick) => {
+                let mut t = take.clone();
+                t.entry = fees::round_to_tick(take.entry, tick);
+                t.stop = fees::round_to_tick(take.stop, tick);
+                t.tp = fees::round_to_tick(take.tp, tick);
+                if (t.entry - t.stop).abs() < tick * 0.5 {
+                    return None;
+                }
+                rounded = t;
+                &rounded
+            }
+            None => take,
+        };
         let trade = PaperTrade {
             opportunity_id: opp.id.clone(),
             signal_type: opp.signal_type,
@@ -1190,6 +1225,9 @@ impl PaperTrader {
         // filled trade to `self.open_trades`, which we preserve past the race.
         let open_trades = std::mem::take(&mut self.open_trades);
         self.process_pending_fills(candle);
+        if self.fill_bar_stop && !self.hybrid_fill {
+            self.stop_fresh_fills(candle);
+        }
 
         let mut still_open = Vec::new();
         // 5th field: the exit reason. `ExitReason::Stop` is a genuine
@@ -1301,10 +1339,14 @@ impl PaperTrader {
             } else {
                 candle.high >= effective_stop
             };
+            // The target is a resting limit too: `limit_through_ticks` asks
+            // the bar to trade past it. A bar opening beyond it is the gap
+            // case below.
+            let tp_through = self.through_distance(trade.asset);
             let hit_tp = if trade.direction == Direction::Bull {
-                candle.high >= trade.tp
+                candle.high >= trade.tp + tp_through
             } else {
-                candle.low <= trade.tp
+                candle.low <= trade.tp - tp_through
             };
 
             // Gap exits: the bar OPENED through the stop or the target, so
@@ -1884,6 +1926,58 @@ impl PaperTrader {
         self.open_trades = survivors;
     }
 
+    /// Price distance a bar must trade through a resting limit to fill it:
+    /// `limit_through_ticks` in the asset's tick, 0 when either is absent.
+    fn through_distance(&self, asset: u16) -> f64 {
+        if self.limit_through_ticks == 0 {
+            return 0.0;
+        }
+        self.tick_sizes
+            .get(&asset)
+            .map_or(0.0, |t| t * self.limit_through_ticks as f64)
+    }
+
+    /// `fill_bar_stop`: stop out a position filled on `candle` when the same
+    /// bar reaches its stop. A bar that opened beyond the stop filled the
+    /// limit at the open and triggered the stop there, so with
+    /// `exit_gap_at_open` that round trip is flat before costs.
+    fn stop_fresh_fills(&mut self, candle: &Candle) {
+        let fresh: Vec<PaperTrade> = self
+            .open_trades
+            .iter()
+            .filter(|t| t.asset == candle.asset && t.filled_at == Some(candle.timestamp))
+            .cloned()
+            .collect();
+        for trade in fresh {
+            let risk = (trade.entry - trade.stop).abs();
+            if risk <= 0.0 {
+                continue;
+            }
+            let (hit, open_past) = if trade.direction == Direction::Bull {
+                (candle.low <= trade.stop, candle.open <= trade.stop)
+            } else {
+                (candle.high >= trade.stop, candle.open >= trade.stop)
+            };
+            if !hit {
+                continue;
+            }
+            let r = if self.exit_gap_at_open && open_past {
+                0.0
+            } else if trade.direction == Direction::Bull {
+                (trade.stop - trade.fill) / risk
+            } else {
+                (trade.fill - trade.stop) / risk
+            };
+            let id = trade.opportunity_id.clone();
+            self.open_trades.retain(|t| t.opportunity_id != id);
+            self.close_trade(&id, TradeResult::Loss, r, candle.timestamp, ExitReason::Stop);
+            self.watermarks.remove(&id);
+            self.partial_taken.remove(&id);
+            self.entry_fee_side.remove(&id);
+            self.stop_overrides.remove(&id);
+        }
+    }
+
     /// Advance every resting entry limit for this candle's asset: fill it (→
     /// `open_trades`, counted as taken), keep it waiting, or cancel it unfilled
     /// (dropped; NO TRADE). Dispatches to the limit model (`fill_action`) or the
@@ -1925,15 +2019,32 @@ impl PaperTrader {
             }
 
             let r_planned = (pf.trade.entry - pf.trade.stop).abs();
-            match fill_action(
-                pf.trade.direction,
-                pf.trade.entry,
-                r_planned,
-                candle,
-                is_signal_bar,
-                self.allow_signal_bar_fill,
-                self.entry_slippage_r,
-            ) {
+            // Queue position: with `limit_through_ticks` the bar must trade
+            // that far past the limit, unless it opened at or beyond it.
+            let through = self.through_distance(pf.trade.asset);
+            let traded_through = through <= 0.0
+                || match pf.trade.direction {
+                    Direction::Bull => {
+                        candle.open <= pf.trade.entry || candle.low <= pf.trade.entry - through
+                    }
+                    Direction::Bear => {
+                        candle.open >= pf.trade.entry || candle.high >= pf.trade.entry + through
+                    }
+                };
+            let action = if traded_through {
+                fill_action(
+                    pf.trade.direction,
+                    pf.trade.entry,
+                    r_planned,
+                    candle,
+                    is_signal_bar,
+                    self.allow_signal_bar_fill,
+                    self.entry_slippage_r,
+                )
+            } else {
+                None
+            };
+            match action {
                 Some(fill_px) => {
                     self.end_resting(&pf.trade.opportunity_id, candle.timestamp);
                     self.book_fill(pf.trade, fill_px, EntryFeeSide::Maker, candle.timestamp);
@@ -2474,6 +2585,15 @@ impl PaperTrader {
                         .find(|(k, _)| asset.contains(k.as_str()))
                         .map(|(_, v)| *v)
                         .unwrap_or(self.stop_gap_bps_default)
+                };
+                // Stop slippage in ticks: the stop triggers a market order.
+                let adjusted_r = if is_stop_exit && self.stop_slip_ticks > 0.0 && risk > 0.0 {
+                    match self.tick_sizes.get(&trade.asset) {
+                        Some(tick) => adjusted_r - self.stop_slip_ticks * tick / risk,
+                        None => adjusted_r,
+                    }
+                } else {
+                    adjusted_r
                 };
                 let (adjusted_r, exit_price_for_fee) = if gap_bps > 0.0 && risk > 0.0 {
                     let gapped = Self::gapped_stop_price(trade.stop, trade.direction, gap_bps);
@@ -3541,6 +3661,117 @@ mod fill_model_tests {
         pt.update_prices(&candle(2, 101.0, 101.0, 99.0, 100.0)); // low 99 <= 100 → fill
         assert_eq!(pt.opportunities_taken, 1);
         assert_eq!(pt.open_trades[0].fill, 100.0);
+    }
+
+    // ─── Venue realism: tick grid, queue, same-bar stop, stop slippage ───────
+
+    #[test]
+    fn a_touch_does_not_fill_when_the_limit_must_trade_through() {
+        let mut pt = PaperTrader::new(0.0, 3.0, 300);
+        pt.tick_sizes.insert(0, 0.25);
+        pt.limit_through_ticks = 1;
+        place(&mut pt, base_trade(Direction::Bull, 100.0, 90.0, 130.0));
+        pt.update_prices(&candle(0, 105.0, 106.0, 104.0, 105.0)); // signal bar
+        pt.update_prices(&candle(1, 101.0, 101.0, 100.0, 100.5)); // low == entry: a touch
+        assert_eq!(pt.opportunities_taken, 0, "a touch leaves the order in the queue");
+        pt.update_prices(&candle(2, 101.0, 101.0, 99.75, 100.5)); // one tick through
+        assert_eq!(pt.opportunities_taken, 1);
+        assert_eq!(pt.open_trades[0].fill, 100.0);
+    }
+
+    #[test]
+    fn a_bar_opening_beyond_the_limit_fills_it_whatever_the_queue_rule() {
+        let mut pt = PaperTrader::new(0.0, 3.0, 300);
+        pt.tick_sizes.insert(0, 0.25);
+        pt.limit_through_ticks = 4;
+        place(&mut pt, base_trade(Direction::Bear, 100.0, 110.0, 70.0));
+        pt.update_prices(&candle(0, 95.0, 96.0, 94.0, 95.0));
+        pt.update_prices(&candle(1, 100.0, 100.5, 99.0, 99.5)); // opens at the limit
+        assert_eq!(pt.opportunities_taken, 1);
+    }
+
+    #[test]
+    fn through_ticks_do_nothing_for_an_asset_without_a_tick() {
+        let mut pt = PaperTrader::new(0.0, 3.0, 300);
+        pt.limit_through_ticks = 1;
+        place(&mut pt, base_trade(Direction::Bull, 100.0, 90.0, 130.0));
+        pt.update_prices(&candle(0, 105.0, 106.0, 104.0, 105.0));
+        pt.update_prices(&candle(1, 101.0, 101.0, 100.0, 100.5));
+        assert_eq!(pt.opportunities_taken, 1, "no tick registered: a touch fills");
+    }
+
+    #[test]
+    fn the_target_is_a_limit_and_obeys_the_queue_rule() {
+        let mut pt = PaperTrader::new(0.0, 3.0, 300);
+        pt.tick_sizes.insert(0, 0.25);
+        pt.limit_through_ticks = 1;
+        place(&mut pt, base_trade(Direction::Bull, 100.0, 90.0, 130.0));
+        pt.update_prices(&candle(0, 105.0, 106.0, 104.0, 105.0));
+        pt.update_prices(&candle(1, 101.0, 101.0, 99.0, 100.5)); // fill
+        pt.update_prices(&candle(2, 120.0, 130.0, 119.0, 125.0)); // touches the target
+        assert_eq!(pt.open_trades.len(), 1, "a touch of the target does not exit");
+        pt.update_prices(&candle(3, 125.0, 130.25, 124.0, 126.0)); // one tick through
+        assert!(pt.open_trades.is_empty());
+        assert_eq!(pt.trades[0].result, TradeResult::Win);
+        assert!((pt.trades[0].r_pnl - 3.0).abs() < 1e-9, "booked at the target price");
+    }
+
+    #[test]
+    fn a_fill_bar_that_reaches_the_stop_stops_the_trade_on_that_bar() {
+        let fill_bar = candle(1, 101.0, 101.0, 89.0, 95.0); // through entry 100 and stop 90
+        // Off (default): the fresh fill is not raced, and survives a bar that
+        // comes back inside.
+        let mut pt = PaperTrader::new(0.0, 3.0, 300);
+        place(&mut pt, base_trade(Direction::Bull, 100.0, 90.0, 130.0));
+        pt.update_prices(&candle(0, 105.0, 106.0, 104.0, 105.0));
+        pt.update_prices(&fill_bar);
+        pt.update_prices(&candle(2, 95.0, 96.0, 94.0, 95.0));
+        assert_eq!(pt.open_trades.len(), 1);
+        // On: stopped at the stop on the fill bar.
+        let mut pt = PaperTrader::new(0.0, 3.0, 300);
+        pt.fill_bar_stop = true;
+        place(&mut pt, base_trade(Direction::Bull, 100.0, 90.0, 130.0));
+        pt.update_prices(&candle(0, 105.0, 106.0, 104.0, 105.0));
+        pt.update_prices(&fill_bar);
+        assert!(pt.open_trades.is_empty());
+        assert_eq!(pt.trades[0].result, TradeResult::Loss);
+        assert!((pt.trades[0].r_pnl + 1.0).abs() < 1e-9);
+        assert_eq!(pt.trades[0].closed_at, Some(ts(1)));
+    }
+
+    #[test]
+    fn a_fill_bar_short_of_the_stop_is_left_alone() {
+        let mut pt = PaperTrader::new(0.0, 3.0, 300);
+        pt.fill_bar_stop = true;
+        place(&mut pt, base_trade(Direction::Bull, 100.0, 90.0, 130.0));
+        pt.update_prices(&candle(0, 105.0, 106.0, 104.0, 105.0));
+        pt.update_prices(&candle(1, 101.0, 131.0, 91.0, 95.0)); // reaches the target, not the stop
+        assert_eq!(pt.open_trades.len(), 1, "a fresh fill never exits at the target on its own bar");
+    }
+
+    #[test]
+    fn a_stop_exit_slips_by_whole_ticks() {
+        let mut pt = PaperTrader::new(0.0, 3.0, 300);
+        pt.tick_sizes.insert(0, 0.25);
+        pt.stop_slip_ticks = 2.0;
+        place(&mut pt, base_trade(Direction::Bull, 100.0, 90.0, 130.0));
+        pt.update_prices(&candle(0, 105.0, 106.0, 104.0, 105.0));
+        pt.update_prices(&candle(1, 101.0, 101.0, 99.0, 100.5));
+        pt.update_prices(&candle(2, 95.0, 96.0, 89.0, 90.0));
+        // 10 points of risk, 2 ticks of 0.25 = 0.5 points worse: -1.05R.
+        assert!((pt.trades[0].r_pnl + 1.05).abs() < 1e-9, "got {}", pt.trades[0].r_pnl);
+    }
+
+    #[test]
+    fn a_target_exit_does_not_slip() {
+        let mut pt = PaperTrader::new(0.0, 3.0, 300);
+        pt.tick_sizes.insert(0, 0.25);
+        pt.stop_slip_ticks = 2.0;
+        place(&mut pt, base_trade(Direction::Bull, 100.0, 90.0, 130.0));
+        pt.update_prices(&candle(0, 105.0, 106.0, 104.0, 105.0));
+        pt.update_prices(&candle(1, 101.0, 101.0, 99.0, 100.5));
+        pt.update_prices(&candle(2, 125.0, 131.0, 124.0, 130.0));
+        assert!((pt.trades[0].r_pnl - 3.0).abs() < 1e-9);
     }
 
     #[test]

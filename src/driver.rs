@@ -423,6 +423,9 @@ pub fn resolve<'f>(
             } else {
                 fees::register_contract(&c.asset, spec);
             }
+            if let Some(t) = c.tick_size {
+                fees::register_tick(&c.asset, t);
+            }
         }
         if r.roll_adjust {
             args.roll_adjust = true;
@@ -952,6 +955,12 @@ fn apply_config(pt: &mut PaperTrader, p: &params::Params, fill: &strategy_config
     pt.entry_slippage_r = fill.entry_slippage_r;
     pt.intrabar_stop_first = fill.intrabar_stop_first;
     pt.exit_gap_at_open = fill.exit_gap_at_open;
+    pt.limit_through_ticks = fill.limit_through_ticks;
+    pt.stop_slip_ticks = fill.stop_slip_ticks;
+    pt.fill_bar_stop = fill.fill_bar_stop;
+    for (asset, tick) in fees::registered_ticks() {
+        pt.tick_sizes.insert(models::asset_id(&asset), tick);
+    }
     pt.hybrid_fill = fill.entry_fill_mode == "hybrid" || fill.entry_fill_mode == "rest_on_ready";
     pt.rest_on_ready_fill = fill.entry_fill_mode == "rest_on_ready";
     pt.tick_fill = fill.entry_fill_mode == "tick";
