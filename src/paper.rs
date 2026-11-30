@@ -373,6 +373,10 @@ pub struct PaperTrader {
     /// ready_at), kept for the JSON sidecar so the Ready→touch lead of every
     /// trade is analyzable offline. Never drained; merged across assets.
     pub trade_ready_at: HashMap<String, NaiveDateTime>,
+    /// The strategy's named steps per opportunity id (see
+    /// [`crate::strategy::Book::add_steps`]), written with the trade in the
+    /// JSON sidecar. Reporting only; merged across assets.
+    pub trade_steps: HashMap<String, Vec<serde_json::Value>>,
     /// Trades that closed during the most recent [`Self::update_prices`]
     /// call, as `(index into trades, was_a_genuine_stop_exit)`. Cleared at
     /// the start of every update, so a strategy's
@@ -940,6 +944,7 @@ impl PaperTrader {
             derisk_after_min: 0,
             derisk_below_r: 0.0,
             trade_ready_at: HashMap::new(),
+            trade_steps: HashMap::new(),
             opportunities_seen: 0,
             opportunities_taken: 0,
             skips: HashMap::new(),
@@ -3390,7 +3395,7 @@ impl PaperTrader {
                     .get(&t.opportunity_id)
                     .map(|(e, p)| (Some(*e), Some(*p)))
                     .unwrap_or((None, None));
-                serde_json::json!({
+                let mut j = serde_json::json!({
                     "opportunity_id": t.opportunity_id,
                     "signal_type": &*sig_type_name(t.signal_type),
                     "asset": &*asset_name(t.asset),
@@ -3419,7 +3424,14 @@ impl PaperTrader {
                     // have gone on the book. Null unless the strategy stamped it.
                     "ready_at": self.trade_ready_at.get(&t.opportunity_id)
                         .map(|r| r.format("%Y-%m-%dT%H:%M:%S").to_string()),
-                })
+                });
+                // The strategy's named steps for this trade. The key is
+                // absent for a trade without any, so a script that records
+                // none writes the sidecar it always wrote.
+                if let Some(steps) = self.trade_steps.get(&t.opportunity_id) {
+                    j["steps"] = serde_json::Value::Array(steps.clone());
+                }
+                j
             })
             .collect();
 

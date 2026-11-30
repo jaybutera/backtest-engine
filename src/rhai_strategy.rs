@@ -658,6 +658,9 @@ pub struct RhaiStrategy {
     book_ptr: Rc<Cell<*mut Book<'static>>>,
     /// Script-side metadata for emitted opportunities, by id, until admitted.
     meta: RefCell<HashMap<String, Map>>,
+    /// What the script's `step(id, name, values)` recorded, by opportunity
+    /// id, until the next completed bar hands it to the trader.
+    steps: Rc<RefCell<HashMap<String, Vec<JsonValue>>>>,
     has_admit: bool,
     has_on_candle: bool,
     has_bar_close: bool,
@@ -828,6 +831,36 @@ impl RhaiStrategy {
                 },
             );
         }
+        // step(id, name, values): one named step of the setup behind the
+        // opportunity (or market entry) `id`. The steps of an id that becomes
+        // a trade are written with that trade in the JSON sidecar, in call
+        // order, each as `values` plus `name` and the bar time `t`; a traced
+        // run also records each as a `step` record on run `O{id}`. The engine
+        // does not read `values`: what a step draws is the viewer's business
+        // (see README, "Steps").
+        let steps: Rc<RefCell<HashMap<String, Vec<JsonValue>>>> =
+            Rc::new(RefCell::new(HashMap::new()));
+        {
+            let st = steps.clone();
+            let tr = trace.clone();
+            let now3 = now.clone();
+            // Volatile: the script engine otherwise runs a call whose
+            // arguments are all constants once, at compile time.
+            let reg = rhai::FuncRegistration::new("step").with_volatility(true);
+            reg.register_into_engine(&mut engine, move |id: &str, name: &str, values: Map| {
+                let mut v = dyn_to_json(&Dynamic::from_map(values));
+                if let Some(t) = tr.as_ref() {
+                    if t.on() {
+                        t.record("step", name, &format!("O{id}"), None, None, v.clone(), None);
+                    }
+                }
+                if let Some(o) = v.as_object_mut() {
+                    o.insert("name".into(), name.into());
+                    o.entry("t").or_insert_with(|| now3.get().into());
+                }
+                st.borrow_mut().entry(id.to_string()).or_default().push(v);
+            });
+        }
         // opp(signal_type, tf, direction, ts): a new opportunity for this asset.
         {
             let a = asset_for_opp.clone();
@@ -950,6 +983,7 @@ impl RhaiStrategy {
             now,
             book_ptr,
             meta: RefCell::new(HashMap::new()),
+            steps,
             has_admit,
             has_on_candle,
             has_bar_close,
@@ -1416,11 +1450,24 @@ impl Strategy for RhaiStrategy {
     }
 
     fn on_bar_close(&mut self, candle: &Candle, book: &mut Book<'_>) {
-        self.bar_close(candle, book)
+        self.hand_over_steps(book);
+        self.bar_close(candle, book);
+        // A market entry made in the hook names its steps in the same call.
+        self.hand_over_steps(book);
     }
 }
 
 impl RhaiStrategy {
+    fn hand_over_steps(&self, book: &mut Book<'_>) {
+        let mut st = self.steps.borrow_mut();
+        if st.is_empty() {
+            return;
+        }
+        for (id, steps) in st.drain() {
+            book.add_steps(&id, steps);
+        }
+    }
+
     /// The admission decision, and whether the engine overrode a script
     /// `take` as invalid geometry.
     fn admit_decide(&self, opp: &Opportunity, ctx: &AdmitContext<'_>) -> (Decision, bool) {
@@ -2826,6 +2873,62 @@ mod target_tests {
             (tp - 107.0).abs() < 1e-9,
             "the script asked for 107; got {tp} (an rr-derived tp is 104)"
         );
+    }
+
+    /// The sidecar's trade records after two bars of `body`.
+    fn sidecar_trades(name: &str, body: &str) -> Vec<JsonValue> {
+        let _ = crate::params::register_knobs(RHAI_KNOBS);
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("s.rhai");
+        std::fs::write(&path, body).unwrap();
+        let aid = asset_id(name);
+        let s = RhaiStrategy::new(
+            &path, name, &crate::params::Params::new(), None, &[], 50, HashMap::new(),
+            &toml::value::Table::new(),
+        )
+        .unwrap();
+        let mut p: Pipeline<RhaiStrategy> = Pipeline::new();
+        p.insert_asset(aid, s, TimeframeBuilder::new(&[]), PaperTrader::new(0.0, 2.0, 300));
+        p.process_candle(&candle(aid, 0, 101.0, 101.5, 100.8, 101.0));
+        p.process_candle(&candle(aid, 1, 101.0, 101.2, 99.5, 100.5));
+        let report: JsonValue =
+            serde_json::from_str(&p.traders[&aid].render_json("t")).unwrap();
+        report["trades"].as_array().unwrap().clone()
+    }
+
+    /// `step(id, name, values)` lands on the trade of that id in the sidecar,
+    /// in call order, with the name and the bar time; a script that records
+    /// no steps writes no `steps` key.
+    #[test]
+    fn steps_are_written_with_their_trade() {
+        const STEPS: &str = r#"
+            fn on_candle(c) {
+                if this.fired { return (); }
+                this.fired = true;
+                let o = opp("test_long", "1m", "bull", c.ts);
+                o.score = 5.0; o.entry = 100.0; o.stop = 98.0; o.target = 107.0;
+                o.id = "T1";
+                step("T1", "sweep", #{ level: 99.0, from: 0, label: "PDL swept" });
+                step("T1", "gap", #{ zone: [100.0, 100.6], from: 60, t: 60 });
+                step("other", "sweep", #{ level: 1.0 });
+                [o]
+            }
+        "#;
+        let trades = sidecar_trades("RHAI_STEPS_A", &format!("{INIT}{STEPS}"));
+        assert_eq!(trades.len(), 1);
+        let steps = trades[0]["steps"].as_array().expect("the trade carries its steps");
+        assert_eq!(steps.len(), 2, "only this id's steps: {steps:?}");
+        assert_eq!(steps[0]["name"], "sweep");
+        assert_eq!(steps[0]["level"], 99.0);
+        assert_eq!(steps[0]["label"], "PDL swept");
+        assert_eq!(steps[0]["t"], 0, "the bar the step was recorded on");
+        assert_eq!(steps[1]["name"], "gap");
+        assert_eq!(steps[1]["zone"], json!([100.0, 100.6]));
+        assert_eq!(steps[1]["t"], 60, "a t the script gave is kept");
+
+        let plain = sidecar_trades("RHAI_STEPS_B", &format!("{INIT}{EMIT}"));
+        assert_eq!(plain.len(), 1);
+        assert!(plain[0].get("steps").is_none(), "no steps, no key: {}", plain[0]);
     }
 
     #[test]

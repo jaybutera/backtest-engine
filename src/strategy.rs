@@ -396,6 +396,17 @@ impl<'a> Book<'a> {
         self.trader.close_open_at_market(opportunity_id, self.candle)
     }
 
+    /// Append the strategy's named steps for an opportunity id. They are
+    /// written with the trade of that id in the JSON sidecar and change
+    /// nothing about how the book behaves.
+    pub fn add_steps(&mut self, opportunity_id: &str, steps: Vec<serde_json::Value>) {
+        self.trader
+            .trade_steps
+            .entry(opportunity_id.to_string())
+            .or_default()
+            .extend(steps);
+    }
+
     /// Cancel a resting entry limit. No trade is recorded.
     pub fn cancel(&mut self, opportunity_id: &str) {
         self.trader
