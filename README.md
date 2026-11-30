@@ -627,6 +627,44 @@ Code inside the guard must only read. `scan.significance(...)` interns
 unknown source names, so a trace block that calls it with a new name changes
 the scanner; reuse values the decision code already computed instead.
 
+## Steps: what a trade was made of
+
+A script names the steps of a setup as it finds them, and the steps of a
+setup that trades are saved with the trade. A viewer draws them from the
+trade record alone: no trace, no re-run, and no code in the viewer that
+knows the strategy.
+
+    step(id: string, name: string, values: map)
+
+`id` is the opportunity id (`o.id`, or the `id` given to
+`book.market_entry`). Call it from any hook, any number of times, before or
+after the opportunity is emitted. The engine keeps the steps of each id in
+call order and writes them as `steps` on that trade in the JSON sidecar; a
+trade whose script recorded none has no `steps` key, so the sidecar of a
+script that never calls `step` is unchanged. A traced run also writes each
+call as a `step` record on run `O{id}`.
+
+The engine adds `name` and, unless the script gave one, `t` (the time of the
+bar the call was made on, epoch seconds). It reads nothing else in
+`values`. The keys a viewer draws:
+
+| key | meaning |
+| --- | --- |
+| `label` | text shown on the chart and in the step list |
+| `level: price` | a horizontal line, from `from` (default `t`) to `to` (default the trade's close) |
+| `zone: [lo, hi]` | a band between two prices, same `from` / `to` |
+| `line: [t0, p0, t1, p1]` | a segment between two points |
+| `mark: price` | a point at time `t` |
+
+```rhai
+step(id, "sweep", #{ level: sw.level_price, from: sw.start_ts, mark: sw.extreme_price,
+                     t: sw.extreme_ts, label: "PDL swept" });
+step(id, "gap",   #{ zone: [g.far, g.near], from: g.ts, label: "entry gap" });
+```
+
+Entry, stop and target are already on the trade; a script does not repeat
+them as steps.
+
 ## Trade management
 
 Independent of signal logic, the harness can move a stop to breakeven at a
