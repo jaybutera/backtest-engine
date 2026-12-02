@@ -485,6 +485,71 @@ thousands with a stop a few points away, that bps charge is more than an
 order of magnitude larger than the real per-contract fee, and it decides
 the sign of the result.
 
+### The account: whole contracts, one net position
+
+A strategy file that declares contracts trades futures, and a future is
+bought in whole contracts through an account that holds one net position per
+contract. Such a file needs an account, and a run without one is refused:
+
+```toml
+[account]
+size = 50000              # starting balance, dollars
+risk_usd = 250            # default risk budget of one trade
+products = "full_first"   # default sizing rule: "full", "micro", "full_first"
+
+[[contract]]
+asset = "EXAMPLE"
+point_value = 20.0
+round_turn = 5.76
+micro = { point_value = 2.0, round_turn = 1.90 }   # optional second size
+```
+
+The engine holds the broker's facts and makes no trading decision:
+
+- An order is a whole number of contracts, fixed when it is placed. A
+  strategy that says nothing gets `floor(risk_usd / (|entry - stop| *
+  point_value))` of the product `products` names; `full_first` takes the
+  contract itself and its micro only when one contract is over the budget.
+  An order that comes to zero contracts is not placed, and is tallied under
+  the skip reason `too_wide_for_one_contract`.
+- A fill opposite to an open position in the same contract closes it, oldest
+  trade first, at the fill price, before anything new opens. A fill no larger
+  than the position is that position's exit and opens nothing; a larger one
+  opens the remainder. A trade reduced this way books the contract-weighted
+  mean R of its parts. The micro is a different contract from the full size
+  and does not net against it. Same-side fills add, each trade with its own
+  stop and target.
+- Fees are the product's round turn per contract.
+
+What to send is the strategy's. From a script:
+
+```rhai
+fn admit(o, ctx) {
+    let size = contracts_for(abs(o.entry - o.stop));   // #{ contracts, micro }
+    if size.contracts == 0 { return skip("too_wide"); }
+    let t = take(o.entry, o.stop, o.tp);
+    t.contracts = size.contracts;                      // optional: your own count
+    t.micro = size.micro;                              // optional: your own product
+    t
+}
+
+fn on_bar_close(c, book) {
+    this.pos = book.position();          // net contracts: + long, - short
+    // book.position("micro"), and t.contracts / t.open_contracts on book.open()
+}
+```
+
+`account()` returns `#{ size, risk_usd, products, has_micro }`, or `()` when
+the run has none. `market_entry(#{ ..., contracts: n, micro: true })` sizes a
+market order the same way. The sidecar carries `contracts`, `micro`,
+`pnl_dollars`, `equity` and `netting` per trade, and an `account` block with
+the dollars, the fees and `r_on_budget` (dollars over the per-trade budget).
+A trade's own `r_pnl` stays its R over the risk it actually took.
+
+The risk budget is a fixed dollar amount. Each asset replays on its own
+thread, so a size that depends on the whole account's running balance
+(percent of equity, margin) is not modelled.
+
 A continuous futures file stitched unadjusted at contract rolls carries a
 price jump at each roll. `roll_adjust = true` (or `--roll-adjust`) removes
 them at load: each gap detected at a UTC-day boundary is added to every bar
