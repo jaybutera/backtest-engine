@@ -269,6 +269,7 @@ pub fn merge_traders(
         merged.resting_intervals.extend(pt.resting_intervals);
         merged.trade_ready_at.extend(pt.trade_ready_at);
         merged.trade_steps.extend(pt.trade_steps);
+        merged.trade_netting.extend(pt.trade_netting);
         merged.tick_resolved_bars += pt.tick_resolved_bars;
         merged.tick_fallback_bars += pt.tick_fallback_bars;
         merged.tick_walked += pt.tick_walked;

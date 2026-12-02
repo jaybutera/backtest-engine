@@ -330,6 +330,18 @@ pub struct PaperTrader {
     /// under water.
     pub derisk_below_r: f64,
     pub trades: Vec<PaperTrade>,
+    /// The futures account this trader's orders go through. `None` = every
+    /// trade is graded in R at any size. See [`crate::account`].
+    pub account: Option<std::sync::Arc<crate::account::Account>>,
+    /// Contracts still open per open trade. A trade starts at its
+    /// `contracts` and loses some when an opposite fill nets against it.
+    open_qty: HashMap<String, u32>,
+    /// Per trade reduced by netting: (sum of contracts x gross R of the parts
+    /// already closed, contracts closed). Folded into the trade's R at its
+    /// final close.
+    netted_parts: HashMap<String, (f64, u32)>,
+    /// What netting did to a trade, keyed by opportunity id, for the report.
+    pub trade_netting: HashMap<String, String>,
     /// Depth-sizing annotations keyed by opportunity_id, attached post-run by
     /// a driver that has orderbook snapshots (see `l2book::annotate_trade`).
     /// Purely diagnostic: never read by trading logic.
@@ -910,6 +922,10 @@ impl PaperTrader {
             stop_slip_ticks: 0.0,
             fill_bar_stop: false,
             tick_sizes: HashMap::new(),
+            account: None,
+            open_qty: HashMap::new(),
+            netted_parts: HashMap::new(),
+            trade_netting: HashMap::new(),
             // Hybrid fill model OFF by default → limit model behavior unchanged.
             hybrid_fill: false,
             // Tick fill model OFF by default → OHLC behavior unchanged.
@@ -1061,6 +1077,128 @@ impl PaperTrader {
             .with_recent(Some(scratch.as_slice()))
     }
 
+    /// The size of an order for `asset` risking `risk_points`: `(0, false)`
+    /// when the asset is not a contract in an account (graded at any size).
+    fn size_order(
+        &self,
+        asset: u16,
+        risk_points: f64,
+        ask: crate::account::OrderSize,
+    ) -> Result<(u32, bool), crate::account::Unsized> {
+        match &self.account {
+            Some(acc) if acc.has(asset) => acc.size(asset, risk_points, ask),
+            _ => Ok((0, false)),
+        }
+    }
+
+    /// The account's net position in one product of `asset`, in contracts:
+    /// positive long, negative short, zero flat or no account.
+    pub fn net_position(&self, asset: u16, micro: bool) -> i64 {
+        self.open_trades
+            .iter()
+            .filter(|t| t.asset == asset && t.micro == micro && t.contracts > 0)
+            .map(|t| {
+                let q = self.open_contracts(t) as i64;
+                if t.direction == Direction::Bull {
+                    q
+                } else {
+                    -q
+                }
+            })
+            .sum()
+    }
+
+    /// Contracts of an open trade still open (its `contracts` less what
+    /// netting has closed). Zero for a trade with no contracts.
+    pub fn open_contracts(&self, trade: &PaperTrade) -> u32 {
+        self.open_qty
+            .get(&trade.opportunity_id)
+            .copied()
+            .unwrap_or(trade.contracts)
+    }
+
+    /// Net a fresh fill against the open position in its contract.
+    ///
+    /// An account holds one net position per contract, so a fill on the
+    /// opposite side closes what is open, oldest trade first, at the fill
+    /// price, before anything new opens. Returns the contracts of the fill
+    /// left over to open a position: all of them when nothing opposite was
+    /// open, none when the fill only reduced or flattened.
+    ///
+    /// The fill's contracts that close a trade pay no fee of their own: they
+    /// are the exit leg of that trade's round turn.
+    fn net_against_open(&mut self, incoming: &PaperTrade, fill_px: f64, at: NaiveDateTime) -> u32 {
+        let mut remaining = incoming.contracts;
+        let opposite: Vec<String> = self
+            .open_trades
+            .iter()
+            .filter(|t| {
+                t.asset == incoming.asset
+                    && t.micro == incoming.micro
+                    && t.contracts > 0
+                    && t.direction != incoming.direction
+            })
+            .map(|t| t.opportunity_id.clone())
+            .collect();
+        let mut closed_ids: Vec<String> = Vec::new();
+        for id in opposite {
+            if remaining == 0 {
+                break;
+            }
+            let Some(pos) = self.open_trades.iter().position(|t| t.opportunity_id == id) else {
+                continue;
+            };
+            let (dir, fill, risk, qty) = {
+                let t = &self.open_trades[pos];
+                (t.direction, t.fill, (t.entry - t.stop).abs(), self.open_contracts(t))
+            };
+            let r = hold::timeout_r(dir, fill, fill_px, risk);
+            let take = remaining.min(qty);
+            remaining -= take;
+            if take < qty {
+                // Reduced, still open: bank the closed part's R.
+                let part = self.netted_parts.entry(id.clone()).or_insert((0.0, 0));
+                part.0 += take as f64 * r;
+                part.1 += take;
+                let closed = part.1;
+                self.open_qty.insert(id.clone(), qty - take);
+                self.trade_netting.insert(
+                    id.clone(),
+                    format!("reduced by {} ({closed} of its contracts closed)", incoming.opportunity_id),
+                );
+            } else {
+                // Closed in full. Its bracket goes with it.
+                self.open_trades.remove(pos);
+                let result = if r < 0.0 {
+                    TradeResult::Loss
+                } else {
+                    TradeResult::Inconclusive
+                };
+                self.close_trade(&id, result, r, at, ExitReason::Netted);
+                self.watermarks.remove(&id);
+                self.partial_taken.remove(&id);
+                self.entry_fee_side.remove(&id);
+                self.hold_counts.remove(&id);
+                self.stop_overrides.remove(&id);
+                self.trade_netting
+                    .insert(id.clone(), format!("closed by {}", incoming.opportunity_id));
+            }
+            closed_ids.push(id);
+        }
+        if !closed_ids.is_empty() {
+            let what = if remaining == 0 {
+                "closed position only".to_string()
+            } else {
+                format!("flipped, {} of {} contracts opened", remaining, incoming.contracts)
+            };
+            self.trade_netting.insert(
+                incoming.opportunity_id.clone(),
+                format!("{what}: netted against {}", closed_ids.join(", ")),
+            );
+        }
+        remaining
+    }
+
     /// Place the resting entry limit for an admitted opportunity. Split out of
     /// `evaluate` so the skip bookkeeping and the placement mechanics stay
     /// separable.
@@ -1083,6 +1221,24 @@ impl PaperTrader {
             }
             None => take,
         };
+        // A contract is ordered in whole numbers. The size is fixed here,
+        // when the order goes on the book: the strategy's own, or the
+        // account's default rule. An order that comes to zero contracts does
+        // not exist.
+        let (contracts, micro) = match self.size_order(opp.asset, take.risk(), take.size) {
+            Ok(sized) => sized,
+            Err(why) => {
+                *self.skips.entry(why.as_str().to_string()).or_insert(0) += 1;
+                self.emit(BookEvent::Skipped {
+                    opportunity_id: opp.id.clone(),
+                    asset: opp.asset,
+                    signal_type: opp.signal_type,
+                    reason: why.as_str().to_string(),
+                    at: opp.created_at,
+                });
+                return None;
+            }
+        };
         let trade = PaperTrade {
             opportunity_id: opp.id.clone(),
             signal_type: opp.signal_type,
@@ -1100,6 +1256,8 @@ impl PaperTrader {
             result: TradeResult::Inconclusive,
             r_pnl: 0.0,
             fee_r: 0.0,
+            contracts,
+            micro,
         };
 
         let deadline = opp.created_at + chrono::Duration::seconds(FILL_DEADLINE_SECS);
@@ -2519,6 +2677,22 @@ impl PaperTrader {
             maker: entry_side == EntryFeeSide::Maker,
             at: filled_at,
         });
+        // One net position per contract: an opposite fill closes what is
+        // open before it opens anything.
+        if trade.contracts > 0 {
+            let left = self.net_against_open(&trade, fill_px, filled_at);
+            if left == 0 {
+                // The order only reduced or flattened the position. It is a
+                // closing execution, not a trade of its own: recorded, flat.
+                trade.closed_at = Some(filled_at);
+                self.trades.push(trade);
+                self.closed_this_bar.push((self.trades.len() - 1, false));
+                self.opportunities_taken += 1;
+                return;
+            }
+            trade.contracts = left;
+            self.open_qty.insert(trade.opportunity_id.clone(), left);
+        }
         self.entry_fee_side
             .insert(trade.opportunity_id.clone(), entry_side);
         self.trades.push(trade.clone());
@@ -2611,6 +2785,16 @@ impl PaperTrader {
                 } else {
                     (adjusted_r, trade.stop)
                 };
+                // Contracts netting closed earlier carry their own R; the
+                // trade's R is the contract-weighted mean of every part.
+                self.open_qty.remove(opp_id);
+                let adjusted_r = match self.netted_parts.remove(opp_id) {
+                    Some((banked, closed)) if trade.contracts > closed => {
+                        (banked + (trade.contracts - closed) as f64 * adjusted_r)
+                            / trade.contracts as f64
+                    }
+                    _ => adjusted_r,
+                };
                 if self.use_fees {
                     // Entry-fee side recorded at fill time (limit model always
                     // maker; hybrid varies). Exit is always taker.
@@ -2619,12 +2803,17 @@ impl PaperTrader {
                         .get(opp_id)
                         .copied()
                         .unwrap_or(EntryFeeSide::Maker);
-                    let fee = fees::fee_in_r_side(
-                        trade.asset,
-                        trade.entry,
-                        exit_price_for_fee,
-                        entry_side,
-                    );
+                    let fee = match (&self.account, trade.contracts) {
+                        // A contract in an account pays its own product's
+                        // round turn (the micro's, when it is a micro).
+                        (Some(acc), n) if n > 0 => acc.fee_r(trade.asset, trade.micro, risk),
+                        _ => fees::fee_in_r_side(
+                            trade.asset,
+                            trade.entry,
+                            exit_price_for_fee,
+                            entry_side,
+                        ),
+                    };
                     trade.fee_r = fee;
                     trade.r_pnl = adjusted_r - fee;
                 } else {
@@ -2677,7 +2866,7 @@ impl PaperTrader {
         score: f64,
         candle: &Candle,
     ) -> bool {
-        self.book_market_entry_at(
+        self.book_market_entry_sized(
             opportunity_id,
             signal_type,
             direction,
@@ -2686,6 +2875,7 @@ impl PaperTrader {
             score,
             candle,
             false,
+            crate::account::OrderSize::default(),
         )
     }
 
@@ -2712,7 +2902,7 @@ impl PaperTrader {
         score: f64,
         candle: &Candle,
     ) -> bool {
-        self.book_market_entry_at(
+        self.book_market_entry_sized(
             opportunity_id,
             signal_type,
             direction,
@@ -2721,11 +2911,16 @@ impl PaperTrader {
             score,
             candle,
             true,
+            crate::account::OrderSize::default(),
         )
     }
 
+    /// A market entry at this bar's close (`at_open = false`) or open, with
+    /// the strategy's own word on its size. See [`Self::book_market_entry`]
+    /// and [`Self::book_market_entry_at_open`]. In an account, an order that
+    /// comes to zero contracts is not sent: `false`, and the skip is tallied.
     #[allow(clippy::too_many_arguments)]
-    fn book_market_entry_at(
+    pub fn book_market_entry_sized(
         &mut self,
         opportunity_id: &str,
         signal_type: u16,
@@ -2735,16 +2930,25 @@ impl PaperTrader {
         score: f64,
         candle: &Candle,
         at_open: bool,
+        size: crate::account::OrderSize,
     ) -> bool {
         let fill = if at_open { candle.open } else { candle.close };
         let take = TakeParams {
             entry: fill,
             stop,
             tp,
+            size,
         };
         if !take.is_valid(direction) {
             return false;
         }
+        let (contracts, micro) = match self.size_order(candle.asset, take.risk(), size) {
+            Ok(sized) => sized,
+            Err(why) => {
+                *self.skips.entry(why.as_str().to_string()).or_insert(0) += 1;
+                return false;
+            }
+        };
         if self
             .trades
             .iter()
@@ -2769,6 +2973,8 @@ impl PaperTrader {
             result: TradeResult::Inconclusive,
             r_pnl: 0.0,
             fee_r: 0.0,
+            contracts,
+            micro,
         };
         self.book_fill(trade, fill, EntryFeeSide::Taker, candle.timestamp);
         if at_open {
@@ -2997,6 +3203,9 @@ impl PaperTrader {
     /// trades' own order, final_balance, max_drawdown_fraction). Empty if
     /// `risk_frac <= 0`.
     pub fn compound_equity(&self) -> Option<EquityCurve> {
+        if self.account.is_some() {
+            return self.account_equity();
+        }
         if self.risk_frac <= 0.0 {
             return None;
         }
@@ -3043,6 +3252,52 @@ impl PaperTrader {
             .map(|(i, t)| (t.opportunity_id.clone(), equity_after[i], dollar_pnl[i]))
             .collect();
         Some((per_trade, realized, max_dd))
+    }
+
+    /// Dollars of one trade at its contract count; `None` for a trade that
+    /// is not a contract in the account, or without an account.
+    pub fn trade_dollars(&self, t: &PaperTrade) -> Option<f64> {
+        let acc = self.account.as_ref()?;
+        if t.contracts == 0 {
+            return None;
+        }
+        Some(acc.dollars(t.asset, t.micro, t.contracts, t.risk(), t.r_pnl))
+    }
+
+    /// The account's dollar equity curve: the starting balance plus each
+    /// trade's dollars at its close, in closing order. Same shape as
+    /// [`Self::compound_equity`]: per-trade `(id, balance after its close,
+    /// its dollars)` in the trades' own order, the final balance, and the
+    /// largest drawdown as a fraction of the peak. A trade still open adds
+    /// nothing and carries the last balance.
+    pub fn account_equity(&self) -> Option<EquityCurve> {
+        let acc = self.account.as_ref()?;
+        let n = self.trades.len();
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by_key(|&i| (self.trades[i].closed_at.is_none(), self.trades[i].closed_at, i));
+        let mut balance = acc.size;
+        let (mut peak, mut max_dd) = (acc.size, 0.0_f64);
+        let mut after = vec![acc.size; n];
+        let mut dollars = vec![0.0_f64; n];
+        for i in order {
+            let t = &self.trades[i];
+            if t.closed_at.is_some() {
+                dollars[i] = self.trade_dollars(t).unwrap_or(0.0);
+                balance += dollars[i];
+                peak = peak.max(balance);
+                if peak > 0.0 {
+                    max_dd = max_dd.max((peak - balance) / peak);
+                }
+            }
+            after[i] = balance;
+        }
+        let per_trade = self
+            .trades
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.opportunity_id.clone(), after[i], dollars[i]))
+            .collect();
+        Some((per_trade, balance, max_dd))
     }
 
     pub fn total_fees(&self) -> f64 {
@@ -3116,6 +3371,22 @@ impl PaperTrader {
             }
         } else {
             println!("\x1b[33mNo decided trades.\x1b[0m");
+        }
+        if let (Some(a), Some((_, final_bal, max_dd))) = (&self.account, self.account_equity()) {
+            let usd = final_bal - a.size;
+            println!(
+                "\x1b[1mAccount:\x1b[0m ${:.0} start, ${:.0} a trade, {} | net {}${:.0} ({:+.1}R on the budget) | final ${:.0} | max drawdown {:.1}% | {} orders too wide for one contract | {} trades netted",
+                a.size,
+                a.risk_usd,
+                a.products.as_str(),
+                if usd < 0.0 { "-" } else { "+" },
+                usd.abs(),
+                if a.risk_usd > 0.0 { usd / a.risk_usd } else { 0.0 },
+                final_bal,
+                max_dd * 100.0,
+                self.skips.get("too_wide_for_one_contract").copied().unwrap_or(0),
+                self.trade_netting.len(),
+            );
         }
         println!();
 
@@ -3420,6 +3691,12 @@ impl PaperTrader {
                     // this trade closes, and its dollar P&L at the size it was given.
                     "equity": equity,
                     "pnl_dollars": pnl_dollars,
+                    // Whole contracts the order was sent for, and whether
+                    // they are the micro. Null without an account.
+                    "contracts": (t.contracts > 0).then_some(t.contracts),
+                    "micro": (t.contracts > 0).then_some(t.micro),
+                    // What netting did to this trade, when it did anything.
+                    "netting": self.trade_netting.get(&t.opportunity_id),
                     // When the strategy's setup became final and a real order could
                     // have gone on the book. Null unless the strategy stamped it.
                     "ready_at": self.trade_ready_at.get(&t.opportunity_id)
@@ -3435,13 +3712,45 @@ impl PaperTrader {
             })
             .collect();
 
+        // With an account the curve is its dollars: fixed risk budget, whole
+        // contracts. `risk_frac` then reads as the budget over the starting
+        // balance, for consumers that label the curve by it.
+        let (start, frac) = match &self.account {
+            Some(a) => (a.size, if a.size > 0.0 { a.risk_usd / a.size } else { 0.0 }),
+            None => (self.account_size, self.risk_frac),
+        };
         let compound_json = compound.as_ref().map(|(_, final_bal, max_dd)| {
             serde_json::json!({
-                "risk_frac": self.risk_frac,
-                "account_size": self.account_size,
+                "risk_frac": frac,
+                "account_size": start,
                 "final_balance": final_bal,
                 "max_dd_frac": max_dd,
-                "multiple": if self.account_size > 0.0 { final_bal / self.account_size } else { 0.0 },
+                "multiple": if start > 0.0 { final_bal / start } else { 0.0 },
+            })
+        });
+        let account_json = self.account.as_ref().map(|a| {
+            let sized: Vec<&PaperTrade> = self.trades.iter().filter(|t| t.contracts > 0).collect();
+            let usd: f64 = sized.iter().filter_map(|t| self.trade_dollars(t)).sum();
+            let fees: f64 = sized
+                .iter()
+                .filter(|t| t.closed_at.is_some())
+                .map(|t| a.dollars(t.asset, t.micro, t.contracts, t.risk(), t.fee_r))
+                .sum();
+            serde_json::json!({
+                "size": a.size,
+                "risk_usd": a.risk_usd,
+                "products": a.products.as_str(),
+                "net_usd": usd,
+                "fees_usd": fees,
+                // Dollars over the per-trade budget: what the account made
+                // in units of the risk it was allowed, not the risk it took.
+                "r_on_budget": if a.risk_usd > 0.0 { usd / a.risk_usd } else { 0.0 },
+                "final_balance": compound.as_ref().map(|c| c.1),
+                "max_dd_frac": compound.as_ref().map(|c| c.2),
+                "contracts_full": sized.iter().filter(|t| !t.micro).map(|t| t.contracts as u64).sum::<u64>(),
+                "contracts_micro": sized.iter().filter(|t| t.micro).map(|t| t.contracts as u64).sum::<u64>(),
+                "too_wide_for_one_contract": self.skips.get("too_wide_for_one_contract").copied().unwrap_or(0),
+                "netted": self.trade_netting.len(),
             })
         });
 
@@ -3467,6 +3776,9 @@ impl PaperTrader {
             // that silently drops most of the book is visible here.
             "skips": self.skips,
             "compound": compound_json,
+            // The futures account the run traded through: whole contracts,
+            // one net position per contract. Null = graded in R at any size.
+            "account": account_json,
             // Hybrid fill-path breakdown (all zero unless entry_fill_mode=hybrid).
             "hybrid_fill": self.hybrid_fill,
             "hybrid_fill_paths": {
@@ -3550,6 +3862,8 @@ mod fill_model_tests {
             result: TradeResult::Inconclusive,
             r_pnl: 0.0,
             fee_r: 0.0,
+            contracts: 0,
+            micro: false,
         }
     }
 
@@ -3577,6 +3891,176 @@ mod fill_model_tests {
     fn place_with_min_target(pt: &mut PaperTrader, trade: PaperTrade, min_target: f64) {
         place_pred(pt, trade, false);
         pt.pending.last_mut().unwrap().min_target = Some(min_target);
+    }
+
+    // ─── Account: whole contracts, one net position per contract ─────────
+
+    /// An account trading asset 0 as a $20/point contract with a $2 micro.
+    fn account_pt(risk_usd: f64, products: crate::account::Products) -> PaperTrader {
+        let mut pt = PaperTrader::new(0.0, 2.0, 300);
+        pt.use_fees = false;
+        let mut contracts = HashMap::new();
+        contracts.insert(
+            0,
+            crate::account::AssetContracts {
+                full: fees::ContractSpec { point_value: 20.0, round_turn: 5.0 },
+                micro: Some(fees::ContractSpec { point_value: 2.0, round_turn: 1.0 }),
+            },
+        );
+        pt.account = Some(std::sync::Arc::new(crate::account::Account {
+            size: 50_000.0,
+            risk_usd,
+            products,
+            contracts,
+        }));
+        pt
+    }
+
+    /// Place an order the way a strategy does: through `evaluate`.
+    fn order(pt: &mut PaperTrader, dir: Direction, entry: f64, stop: f64, tp: f64) {
+        let t = base_trade(dir, entry, stop, tp);
+        let mut opp = Opportunity::new("test", "ACCT", "1m", dir, t.opened_at);
+        (opp.signal_type, opp.asset, opp.timeframe) = (t.signal_type, t.asset, t.timeframe);
+        opp.score = 1.0;
+        opp.id = "o".to_string();
+        let take = TakeParams { entry, stop, tp, ..Default::default() };
+        pt.evaluate(&opp, &Decision::Take(take));
+    }
+
+    fn market(pt: &mut PaperTrader, id: &str, dir: Direction, stop: f64, tp: f64, c: &Candle, n: u32) -> bool {
+        let size = crate::account::OrderSize { contracts: Some(n), micro: Some(false) };
+        pt.book_market_entry_sized(id, 0, dir, stop, tp, 1.0, c, false, size)
+    }
+
+    #[test]
+    fn an_order_is_sized_in_whole_contracts_when_it_is_placed() {
+        let mut pt = account_pt(250.0, crate::account::Products::Full);
+        // 5 points of risk at $20: $100 a contract, so 2 contracts.
+        order(&mut pt, Direction::Bull, 100.0, 95.0, 110.0);
+        assert_eq!(pt.pending_trades()[0].contracts, 2);
+        assert!(!pt.pending_trades()[0].micro);
+    }
+
+    #[test]
+    fn an_order_too_wide_for_one_contract_is_never_placed() {
+        let mut pt = account_pt(250.0, crate::account::Products::Full);
+        // 20 points at $20 is $400 a contract: over the $250 budget.
+        order(&mut pt, Direction::Bull, 100.0, 80.0, 140.0);
+        assert!(pt.pending_trades().is_empty());
+        assert_eq!(pt.skips.get("too_wide_for_one_contract"), Some(&1));
+    }
+
+    #[test]
+    fn full_first_sends_micros_for_a_stop_too_wide_for_one_full_contract() {
+        let mut pt = account_pt(250.0, crate::account::Products::FullFirst);
+        order(&mut pt, Direction::Bull, 100.0, 80.0, 140.0);
+        let t = &pt.pending_trades()[0];
+        // $40 a micro: 6 micros.
+        assert_eq!((t.contracts, t.micro), (6, true));
+    }
+
+    #[test]
+    fn without_an_account_a_trade_has_no_contracts() {
+        let mut pt = PaperTrader::new(0.0, 2.0, 300);
+        order(&mut pt, Direction::Bull, 100.0, 95.0, 110.0);
+        assert_eq!(pt.pending_trades()[0].contracts, 0);
+    }
+
+    #[test]
+    fn an_opposite_fill_of_equal_size_flattens_and_opens_nothing() {
+        let mut pt = account_pt(250.0, crate::account::Products::Full);
+        let c0 = candle(0, 100.0, 100.0, 100.0, 100.0);
+        assert!(market(&mut pt, "a", Direction::Bull, 95.0, 110.0, &c0, 2));
+        assert_eq!(pt.net_position(0, false), 2);
+        // Price is 3 points up when the sell arrives: the long closes at 103.
+        let c1 = candle(1, 103.0, 103.0, 103.0, 103.0);
+        pt.update_prices(&c1);
+        assert!(market(&mut pt, "b", Direction::Bear, 108.0, 93.0, &c1, 2));
+        assert_eq!(pt.net_position(0, false), 0);
+        assert!(pt.open_trades.is_empty());
+        let a = pt.trades.iter().find(|t| t.opportunity_id == "a").unwrap();
+        assert!((a.r_pnl - 0.6).abs() < 1e-9, "3 points over 5 of risk, got {}", a.r_pnl);
+        assert!(a.closed_at.is_some());
+        // The sell was the long's exit, not a trade of its own.
+        let b = pt.trades.iter().find(|t| t.opportunity_id == "b").unwrap();
+        assert_eq!(b.r_pnl, 0.0);
+        assert!(b.closed_at.is_some());
+        // $20 a point, 2 contracts, 3 points.
+        let (_, final_bal, _) = pt.account_equity().unwrap();
+        assert!((final_bal - 50_120.0).abs() < 1e-6, "{final_bal}");
+    }
+
+    #[test]
+    fn a_smaller_opposite_fill_reduces_the_position_and_keeps_the_rest_open() {
+        let mut pt = account_pt(250.0, crate::account::Products::Full);
+        let c0 = candle(0, 100.0, 100.0, 100.0, 100.0);
+        assert!(market(&mut pt, "a", Direction::Bull, 95.0, 110.0, &c0, 2));
+        let c1 = candle(1, 103.0, 103.0, 103.0, 103.0);
+        pt.update_prices(&c1);
+        assert!(market(&mut pt, "b", Direction::Bear, 108.0, 93.0, &c1, 1));
+        assert_eq!(pt.net_position(0, false), 1);
+        assert_eq!(pt.open_trades.len(), 1);
+        assert_eq!(pt.open_contracts(&pt.open_trades[0]), 1);
+        // The last contract reaches the target, 2R. One contract made 0.6R,
+        // one 2R: 1.3R over the two.
+        pt.update_prices(&candle(2, 103.0, 111.0, 103.0, 110.0));
+        let a = pt.trades.iter().find(|t| t.opportunity_id == "a").unwrap();
+        assert_eq!(a.result, TradeResult::Win);
+        assert!((a.r_pnl - 1.3).abs() < 1e-9, "{}", a.r_pnl);
+        // 3 points on one contract, 10 on the other.
+        let (_, final_bal, _) = pt.account_equity().unwrap();
+        assert!((final_bal - 50_260.0).abs() < 1e-6, "{final_bal}");
+    }
+
+    #[test]
+    fn a_larger_opposite_fill_closes_the_position_and_opens_the_remainder() {
+        let mut pt = account_pt(250.0, crate::account::Products::Full);
+        let c0 = candle(0, 100.0, 100.0, 100.0, 100.0);
+        assert!(market(&mut pt, "a", Direction::Bull, 95.0, 110.0, &c0, 1));
+        let c1 = candle(1, 98.0, 98.0, 98.0, 98.0);
+        pt.update_prices(&c1);
+        assert!(market(&mut pt, "b", Direction::Bear, 103.0, 88.0, &c1, 3));
+        assert_eq!(pt.net_position(0, false), -2);
+        let a = pt.trades.iter().find(|t| t.opportunity_id == "a").unwrap();
+        assert_eq!(a.result, TradeResult::Loss);
+        assert!((a.r_pnl + 0.4).abs() < 1e-9, "{}", a.r_pnl);
+        let b = pt.open_trades.iter().find(|t| t.opportunity_id == "b").unwrap();
+        assert_eq!(b.contracts, 2);
+    }
+
+    #[test]
+    fn a_same_side_fill_adds_and_both_trades_keep_their_own_bracket() {
+        let mut pt = account_pt(250.0, crate::account::Products::Full);
+        let c0 = candle(0, 100.0, 100.0, 100.0, 100.0);
+        assert!(market(&mut pt, "a", Direction::Bull, 95.0, 110.0, &c0, 1));
+        assert!(market(&mut pt, "b", Direction::Bull, 97.0, 106.0, &c0, 2));
+        assert_eq!(pt.net_position(0, false), 3);
+        assert_eq!(pt.open_trades.len(), 2);
+    }
+
+    #[test]
+    fn the_micro_is_a_different_contract_and_does_not_net_against_the_full() {
+        let mut pt = account_pt(250.0, crate::account::Products::Full);
+        let c0 = candle(0, 100.0, 100.0, 100.0, 100.0);
+        assert!(market(&mut pt, "a", Direction::Bull, 95.0, 110.0, &c0, 1));
+        let micro = crate::account::OrderSize { contracts: Some(5), micro: Some(true) };
+        assert!(pt.book_market_entry_sized("b", 0, Direction::Bear, 105.0, 90.0, 1.0, &c0, false, micro));
+        assert_eq!(pt.net_position(0, false), 1);
+        assert_eq!(pt.net_position(0, true), -5);
+    }
+
+    #[test]
+    fn a_contract_pays_its_own_round_turn_per_contract() {
+        let mut pt = account_pt(250.0, crate::account::Products::Full);
+        pt.use_fees = true;
+        let c0 = candle(0, 100.0, 100.0, 100.0, 100.0);
+        assert!(market(&mut pt, "a", Direction::Bull, 95.0, 110.0, &c0, 2));
+        pt.update_prices(&candle(1, 100.0, 111.0, 100.0, 110.0));
+        let a = &pt.trades[0];
+        // $5 a contract over $100 of risk a contract.
+        assert!((a.fee_r - 0.05).abs() < 1e-12, "{}", a.fee_r);
+        // 2 contracts: 10 points * $20 * 2 = $400, less $10 of fees.
+        assert!((pt.trade_dollars(a).unwrap() - 390.0).abs() < 1e-9);
     }
 
     fn place(pt: &mut PaperTrader, trade: PaperTrade) {
@@ -5398,6 +5882,8 @@ mod split_feed_tests {
             result: TradeResult::Inconclusive,
             r_pnl: 0.0,
             fee_r: 0.0,
+            contracts: 0,
+            micro: false,
         }
     }
 

@@ -378,6 +378,7 @@ mod tests {
                 entry: 100.0,
                 stop: 98.0,
                 tp: 110.0,
+                ..Default::default()
             })
         }
     }

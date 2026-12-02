@@ -38,6 +38,9 @@ pub enum ExitReason {
     /// The strategy closed it via a management action
     /// ([`crate::strategy::Book::close`]).
     Management,
+    /// An opposite fill in the same contract closed it: the account holds
+    /// one net position per contract. See [`crate::account`].
+    Netted,
 }
 
 impl ExitReason {
@@ -50,6 +53,7 @@ impl ExitReason {
             ExitReason::Timeout => "timeout",
             ExitReason::Derisk => "derisk",
             ExitReason::Management => "management",
+            ExitReason::Netted => "netted",
         }
     }
 }
