@@ -79,6 +79,7 @@
 // recursion limit.
 #![recursion_limit = "256"]
 
+pub mod account;
 pub mod atr;
 pub mod data;
 pub mod driver;

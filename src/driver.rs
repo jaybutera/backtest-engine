@@ -268,6 +268,9 @@ pub struct ResolvedReplay<'f> {
     pub script_table: toml::value::Table,
     pub strategy_file: Option<PathBuf>,
     pub roll_adjust: bool,
+    /// The futures account the run trades through, when the strategy file
+    /// declares contracts. See [`crate::account`].
+    pub account: Option<std::sync::Arc<crate::account::Account>>,
     pub tick_mode: bool,
     pub min_score: f64,
     pub rr: f64,
@@ -286,6 +289,7 @@ impl ResolvedReplay<'_> {
     pub fn build_trader(&self) -> PaperTrader {
         let mut pt = PaperTrader::new(self.min_score, self.rr, self.max_hold);
         apply_config(&mut pt, &self.params, &self.fill);
+        pt.account = self.account.clone();
         pt
     }
 
@@ -306,6 +310,7 @@ impl ResolvedReplay<'_> {
             market,
             script: &self.script_table,
             trace,
+            account: self.account.clone(),
         })
     }
 
@@ -434,6 +439,53 @@ pub fn resolve<'f>(
     }
     seed_args_from_registry(&mut args.params);
 
+    // ── Account ────────────────────────────────────────────────────────────
+    // A preset that declares contracts trades futures, and a future is
+    // bought in whole contracts through one netted account. Such a run is
+    // never graded at any size: it needs an [account].
+    let account = match resolved.as_ref() {
+        Some(r) if !r.contracts.is_empty() => {
+            let Some(a) = r.account.as_ref() else {
+                return Err(format!(
+                    "{} declares [[contract]] tables but no [account]. A futures run is sized in \
+                     whole contracts: add\n\n    [account]\n    size = 50000      # starting balance, dollars\n    \
+                     risk_usd = 250    # default risk budget of one trade\n",
+                    args.config_strategy.as_deref().unwrap_or("the strategy file")
+                ));
+            };
+            if args.params.get_f64("partial_tp_r") > 0.0 {
+                return Err(
+                    "partial_tp_r takes half a position, which a whole-contract account cannot do \
+                     for an odd count. Set partial_tp_r = 0 with [account]."
+                        .to_string(),
+                );
+            }
+            let contracts = r
+                .contracts
+                .iter()
+                .map(|c| {
+                    (
+                        models::asset_id(&c.asset),
+                        crate::account::AssetContracts {
+                            full: fees::ContractSpec {
+                                point_value: c.point_value,
+                                round_turn: c.round_turn,
+                            },
+                            micro: c.micro,
+                        },
+                    )
+                })
+                .collect();
+            Some(std::sync::Arc::new(crate::account::Account {
+                size: a.size,
+                risk_usd: a.risk_usd,
+                products: a.products,
+                contracts,
+            }))
+        }
+        _ => None,
+    };
+
     // ── Fill lens ──────────────────────────────────────────────────────────
     let fill = match args.config_fill {
         Some(ref path) => strategy_config::load_fill(Path::new(path))?,
@@ -528,6 +580,7 @@ pub fn resolve<'f>(
         load_start,
         timeframes,
         roll_adjust: args.roll_adjust,
+        account,
         trace,
         trace_run,
     })

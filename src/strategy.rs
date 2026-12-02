@@ -111,7 +111,7 @@ impl<'a> AdmitContext<'a> {
 /// particular the risk unit `R = |entry - stop|` is fixed here and is the ONLY
 /// divisor used for profit and loss, so entry slippage shows up as a uniform
 /// drag on results rather than silently rescaling every trade's R.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct TakeParams {
     /// Price the entry order is placed at.
     pub entry: f64,
@@ -119,6 +119,10 @@ pub struct TakeParams {
     pub stop: f64,
     /// Price at which the trade is closed for a profit.
     pub tp: f64,
+    /// What the strategy says about the order's size. Only a run with an
+    /// [`crate::account::Account`] reads it; left at its default, the
+    /// account's own rule sizes the order.
+    pub size: crate::account::OrderSize,
 }
 
 impl TakeParams {
@@ -379,6 +383,45 @@ impl<'a> Book<'a> {
         )
     }
 
+    /// A market entry at this bar's close or open with the strategy's own
+    /// word on its size. See [`PaperTrader::book_market_entry_sized`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn market_entry_sized(
+        &mut self,
+        opportunity_id: &str,
+        signal_type: u16,
+        direction: Direction,
+        stop: f64,
+        tp: f64,
+        score: f64,
+        at_open: bool,
+        size: crate::account::OrderSize,
+    ) -> bool {
+        self.trader.book_market_entry_sized(
+            opportunity_id,
+            signal_type,
+            direction,
+            stop,
+            tp,
+            score,
+            self.candle,
+            at_open,
+            size,
+        )
+    }
+
+    /// The account's net position in this bar's asset, in contracts of its
+    /// own contract (`micro = false`) or its micro: positive long, negative
+    /// short. Zero without an account.
+    pub fn position(&self, micro: bool) -> i64 {
+        self.trader.net_position(self.candle.asset, micro)
+    }
+
+    /// Contracts of an open trade still open.
+    pub fn open_contracts(&self, trade: &PaperTrade) -> u32 {
+        self.trader.open_contracts(trade)
+    }
+
     /// Move an open trade's stop; effective from the next bar.
     pub fn set_stop(&mut self, opportunity_id: &str, stop: f64) -> bool {
         self.trader
@@ -532,6 +575,9 @@ pub struct BuildContext<'a> {
     /// `--trace`. A factory that ignores it builds an untraced strategy; the
     /// Rhai factory hands it to the script host and the native scanner.
     pub trace: Option<crate::trace::TraceHandle>,
+    /// The futures account the run trades through, when there is one. A
+    /// strategy reads it to size its own orders.
+    pub account: Option<std::sync::Arc<crate::account::Account>>,
 }
 
 /// Builds [`Strategy`] instances, and declares what they need from config.
@@ -617,7 +663,7 @@ pub fn default_admit(opp: &Opportunity, ctx: &AdmitContext<'_>) -> Decision {
             Direction::Bear => entry - ctx.rr_target * risk,
         },
     };
-    let take = TakeParams { entry, stop, tp };
+    let take = TakeParams { entry, stop, tp, ..Default::default() };
     if !take.is_valid(opp.direction) {
         return Decision::Skip(SkipReason::InvalidGeometry);
     }
@@ -651,6 +697,7 @@ mod tests {
             entry: 100.0,
             stop: 98.0,
             tp: 106.0,
+            ..Default::default()
         };
         assert_eq!(t.risk(), 2.0);
         assert_eq!(t.planned_rr(), 3.0);
@@ -665,6 +712,7 @@ mod tests {
             entry: 100.0,
             stop: 100.0,
             tp: 106.0,
+            ..Default::default()
         };
         assert_eq!(t.risk(), 0.0);
         assert_eq!(t.planned_rr(), 0.0);
@@ -789,6 +837,7 @@ mod tests {
                     entry: 10.0,
                     stop: 9.0,
                     tp: 13.0,
+                    ..Default::default()
                 })
             }
         }

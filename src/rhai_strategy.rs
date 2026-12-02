@@ -264,7 +264,7 @@ impl StrategyFactory for RhaiFactory {
         let engine_path = ctx
             .engine
             .map(|e| resolve_relative(e, ctx.strategy_file));
-        match RhaiStrategy::new_traced(
+        match RhaiStrategy::new_full(
             &path,
             ctx.asset,
             ctx.params,
@@ -274,6 +274,7 @@ impl StrategyFactory for RhaiFactory {
             ctx.market.series.clone(),
             ctx.script,
             ctx.trace.clone(),
+            ctx.account.clone(),
         ) {
             Ok(s) => Box::new(s),
             Err(e) => {
@@ -574,6 +575,8 @@ fn trade_map(t: &PaperTrade, stop_exit: Option<bool>) -> Map {
     m.insert("stop".into(), t.stop.into());
     m.insert("tp".into(), t.tp.into());
     m.insert("fill".into(), t.fill.into());
+    m.insert("contracts".into(), (t.contracts as i64).into());
+    m.insert("micro".into(), t.micro.into());
     m.insert("score".into(), t.score.into());
     m.insert("opened_at".into(), ndt_secs(t.opened_at).into());
     m.insert(
@@ -604,6 +607,28 @@ fn map_get_f64(m: &Map, k: &str) -> Result<f64, Box<EvalAltResult>> {
         return Ok(i as f64);
     }
     Err(format!("field {k:?} must be a number").into())
+}
+
+/// The optional size keys of a take or a market entry: `contracts` (a whole
+/// number) and `micro` (a bool). Absent keys fall to the account's rule.
+fn map_get_size(m: &Map) -> Result<crate::account::OrderSize, Box<EvalAltResult>> {
+    let contracts = match m.get("contracts") {
+        None => None,
+        Some(v) if v.is_unit() => None,
+        Some(v) => match v.clone().try_cast::<i64>() {
+            Some(n) if n >= 0 => Some(n as u32),
+            _ => return Err("`contracts` must be a whole number, 0 or more".into()),
+        },
+    };
+    let micro = match m.get("micro") {
+        None => None,
+        Some(v) if v.is_unit() => None,
+        Some(v) => match v.clone().try_cast::<bool>() {
+            Some(b) => Some(b),
+            None => return Err("`micro` must be true or false".into()),
+        },
+    };
+    Ok(crate::account::OrderSize { contracts, micro })
 }
 
 fn map_get_str(m: &Map, k: &str) -> Result<String, Box<EvalAltResult>> {
@@ -767,6 +792,35 @@ impl RhaiStrategy {
         script_table: &toml::value::Table,
         trace: Option<TraceHandle>,
     ) -> Result<Self, Box<EvalAltResult>> {
+        Self::new_full(
+            path,
+            asset,
+            params,
+            engine_path,
+            timeframes,
+            history,
+            market,
+            script_table,
+            trace,
+            None,
+        )
+    }
+
+    /// [`Self::new_traced`] with the futures account the run trades through
+    /// (None = no account: `account()` is `()` and `contracts_for` is zero).
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_full(
+        path: &Path,
+        asset: &str,
+        params: &crate::params::Params,
+        engine_path: Option<&Path>,
+        timeframes: &[String],
+        history: usize,
+        market: HashMap<String, SharedSeries>,
+        script_table: &toml::value::Table,
+        trace: Option<TraceHandle>,
+        account: Option<std::sync::Arc<crate::account::Account>>,
+    ) -> Result<Self, Box<EvalAltResult>> {
         let mut engine = Engine::new();
         engine.set_optimization_level(rhai::OptimizationLevel::Full);
         engine.on_print(|s| eprintln!("{s}"));
@@ -778,6 +832,62 @@ impl RhaiStrategy {
         let asset_for_opp = asset.to_string();
 
         register_api(&mut engine);
+
+        // The account, for a script that sizes its own orders.
+        //   account()                    #{ size, risk_usd, products, has_micro } or ()
+        //   contracts_for(risk_points)   #{ contracts, micro } by the account's rule
+        //   contracts_for(risk_points, "full" | "micro")   contracts of that product
+        // `contracts` is 0 when the stop is too wide for one contract, or
+        // when the run has no account or this asset is not a contract in it.
+        {
+            let aid = crate::models::asset_id(asset);
+            let acc = account.clone().filter(|a| a.has(aid));
+            let a1 = acc.clone();
+            engine.register_fn("account", move || -> Dynamic {
+                match &a1 {
+                    None => Dynamic::UNIT,
+                    Some(a) => {
+                        let mut m = Map::new();
+                        m.insert("size".into(), a.size.into());
+                        m.insert("risk_usd".into(), a.risk_usd.into());
+                        m.insert("products".into(), a.products.as_str().into());
+                        m.insert("has_micro".into(), a.spec(aid, true).is_some().into());
+                        Dynamic::from_map(m)
+                    }
+                }
+            });
+            let a2 = acc.clone();
+            engine.register_fn("contracts_for", move |risk_points: f64| -> Map {
+                let (n, micro) = a2
+                    .as_ref()
+                    .and_then(|a| a.size(aid, risk_points, Default::default()).ok())
+                    .unwrap_or((0, false));
+                let mut m = Map::new();
+                m.insert("contracts".into(), (n as i64).into());
+                m.insert("micro".into(), micro.into());
+                m
+            });
+            let a3 = acc;
+            engine.register_fn(
+                "contracts_for",
+                move |risk_points: f64, product: &str| -> Result<i64, Box<EvalAltResult>> {
+                    let micro = match product {
+                        "full" => false,
+                        "micro" => true,
+                        other => {
+                            return Err(format!(
+                                "contracts_for: product must be \"full\" or \"micro\", got {other:?}"
+                            )
+                            .into())
+                        }
+                    };
+                    Ok(a3
+                        .as_ref()
+                        .map(|a| a.budget_contracts(aid, risk_points, micro) as i64)
+                        .unwrap_or(0))
+                },
+            );
+        }
 
         // hist(tf): this asset's ring for a timeframe.
         {
@@ -1520,6 +1630,7 @@ impl RhaiStrategy {
                 entry: map_get_f64(&m, "entry")?,
                 stop: map_get_f64(&m, "stop")?,
                 tp: map_get_f64(&m, "tp")?,
+                size: map_get_size(&m)?,
             })
         })();
         match take {
@@ -1730,6 +1841,9 @@ fn register_api(engine: &mut Engine) {
                     .map(|t| {
                         let mut m = trade_map(t, None);
                         m.insert("effective_stop".into(), bk.effective_stop(t).into());
+                        // Contracts still open: fewer than `contracts` once
+                        // an opposite fill has netted against the trade.
+                        m.insert("open_contracts".into(), (bk.open_contracts(t) as i64).into());
                         // Unrealized R at this bar's close, over the planned risk.
                         let risk = (t.entry - t.stop).abs();
                         let close = bk.candle().close;
@@ -1751,6 +1865,25 @@ fn register_api(engine: &mut Engine) {
             b.with(|bk| bk.pending_ids().into_iter().map(Dynamic::from).collect())
         })
         .register_fn("has_open", |b: &mut ScriptBook| b.with(|bk| bk.has_open()))
+        // The account's net position in this asset: contracts, positive long,
+        // negative short. position() is the asset's own contract,
+        // position("micro") its micro.
+        .register_fn("position", |b: &mut ScriptBook| b.with(|bk| bk.position(false)))
+        .register_fn(
+            "position",
+            |b: &mut ScriptBook, product: &str| -> Result<i64, Box<EvalAltResult>> {
+                let micro = match product {
+                    "full" => false,
+                    "micro" => true,
+                    other => {
+                        return Err(
+                            format!("position: product must be \"full\" or \"micro\", got {other:?}").into(),
+                        )
+                    }
+                };
+                b.with(|bk| bk.position(micro))
+            },
+        )
         .register_fn(
             "market_entry",
             |b: &mut ScriptBook, spec: Map| -> Result<bool, Box<EvalAltResult>> {
@@ -1770,12 +1903,9 @@ fn register_api(engine: &mut Engine) {
                         .into())
                     }
                 };
+                let size = map_get_size(&spec)?;
                 b.with(|bk| {
-                    if at_open {
-                        bk.market_entry_at_open(&id, sig_type_id(&st), dir, stop, tp, score)
-                    } else {
-                        bk.market_entry(&id, sig_type_id(&st), dir, stop, tp, score)
-                    }
+                    bk.market_entry_sized(&id, sig_type_id(&st), dir, stop, tp, score, at_open, size)
                 })
             },
         )

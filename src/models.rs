@@ -406,6 +406,12 @@ pub struct PaperTrade {
     pub r_pnl: f64,
     /// Fee cost of the round-trip in R units (0.0 when fees are disabled).
     pub fee_r: f64,
+    /// Whole contracts the order was sent for. Zero when the run has no
+    /// [`crate::account::Account`] or the asset is not a contract in it: the
+    /// trade is then graded in R at any size.
+    pub contracts: u32,
+    /// Whether those contracts are the asset's micro.
+    pub micro: bool,
 }
 
 impl PaperTrade {

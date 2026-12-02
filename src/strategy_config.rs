@@ -63,6 +63,10 @@ struct StrategyFile {
     /// the strategy sees it (see [`crate::data::roll_adjust`]). Off by
     /// default: it rewrites prices, so a run must opt in knowingly.
     roll_adjust: Option<bool>,
+    /// The futures account the run trades through (`[account]`): starting
+    /// balance, the default risk budget of a trade and the default sizing
+    /// rule. See [`crate::account`]. A child's table replaces the base's.
+    account: Option<AccountEntry>,
     /// Optional config-driven data-source overrides (`[[source]]` tables).
     /// Each maps an asset to one or more backing parquet file stems with an
     /// optional price scale/offset, so a backtest can run an asset against a
@@ -138,6 +142,31 @@ fn default_scale() -> f64 {
     1.0
 }
 
+/// The `[account]` table. See [`crate::account`].
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccountEntry {
+    /// Starting balance, dollars.
+    size: f64,
+    /// Default risk budget of one trade, dollars.
+    risk_usd: f64,
+    /// Default sizing rule: "full", "micro" or "full_first" (the default).
+    #[serde(default = "default_account_products")]
+    products: String,
+}
+
+fn default_account_products() -> String {
+    "full_first".to_string()
+}
+
+/// A contract's optional second size: the micro of the same product.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MicroEntry {
+    point_value: f64,
+    round_turn: f64,
+}
+
 /// One `[[contract]]` table: a flat per-contract fee spec for one asset.
 ///
 /// ```toml
@@ -147,6 +176,7 @@ fn default_scale() -> f64 {
 /// round_turn = 1.90      # all-in fee per contract, in and out
 /// schedule = "futures"   # or "futures_full"; default "futures"
 /// tick_size = 0.25       # optional: minimum price increment
+/// micro = { point_value = 0.5, round_turn = 0.60 }   # optional: its micro
 /// ```
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -159,6 +189,9 @@ struct ContractEntry {
     /// Minimum price increment. Optional: without it the asset's orders are
     /// not rounded and the tick-denominated fill knobs do nothing for it.
     tick_size: Option<f64>,
+    /// The micro of the same product, tradable off the same series. Only an
+    /// `[account]` uses it.
+    micro: Option<MicroEntry>,
 }
 
 fn default_contract_schedule() -> String {
@@ -176,6 +209,16 @@ pub struct ContractSpecEntry {
     pub schedule: String,
     /// Minimum price increment, when declared.
     pub tick_size: Option<f64>,
+    /// The micro of the same product, when declared.
+    pub micro: Option<crate::fees::ContractSpec>,
+}
+
+/// The resolved `[account]` table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AccountSpec {
+    pub size: f64,
+    pub risk_usd: f64,
+    pub products: crate::account::Products,
 }
 
 /// A resolved data-source override for one asset, ready to feed the loader.
@@ -456,6 +499,8 @@ pub struct ResolvedStrategy {
     pub contracts: Vec<ContractSpecEntry>,
     /// Whether the loader should roll-adjust every series (`roll_adjust`).
     pub roll_adjust: bool,
+    /// The futures account (`[account]`), when declared.
+    pub account: Option<AccountSpec>,
     /// Config-driven data-source overrides, one per asset that declares a
     /// `[[source]]`. Empty when none are declared (loader uses defaults).
     pub sources: Vec<AssetSource>,
@@ -603,6 +648,9 @@ fn merge(into: &mut StrategyFile, child: StrategyFile) {
     }
     if child.roll_adjust.is_some() {
         into.roll_adjust = child.roll_adjust;
+    }
+    if child.account.is_some() {
+        into.account = child.account;
     }
     if child.assets.is_some() {
         into.assets = child.assets;
@@ -770,6 +818,10 @@ pub fn load_strategy(path: &Path, context: Context) -> Result<ResolvedStrategy, 
             round_turn: c.round_turn,
             schedule: c.schedule,
             tick_size: c.tick_size,
+            micro: c.micro.map(|m| crate::fees::ContractSpec {
+                point_value: m.point_value,
+                round_turn: m.round_turn,
+            }),
         })
         .collect();
     for c in &contracts {
@@ -791,6 +843,15 @@ pub fn load_strategy(path: &Path, context: Context) -> Result<ResolvedStrategy, 
                 ));
             }
         }
+        if let Some(m) = &c.micro {
+            if !m.point_value.is_finite() || m.point_value <= 0.0 || m.round_turn < 0.0 {
+                return Err(format!(
+                    "strategy config {}: [[contract]] micro for {} needs point_value > 0 and round_turn >= 0",
+                    path.display(),
+                    c.asset
+                ));
+            }
+        }
         if !c.point_value.is_finite() || c.point_value <= 0.0 || c.round_turn < 0.0 {
             return Err(format!(
                 "strategy config {}: [[contract]] for {} needs point_value > 0 and round_turn >= 0",
@@ -799,6 +860,30 @@ pub fn load_strategy(path: &Path, context: Context) -> Result<ResolvedStrategy, 
             ));
         }
     }
+
+    let account = match acc.account {
+        None => None,
+        Some(a) => {
+            let Some(products) = crate::account::Products::parse(&a.products) else {
+                return Err(format!(
+                    "strategy config {}: [account] products = \"{}\" (expected \"full\", \"micro\" or \"full_first\")",
+                    path.display(),
+                    a.products
+                ));
+            };
+            if !a.size.is_finite() || a.size <= 0.0 || !a.risk_usd.is_finite() || a.risk_usd <= 0.0 {
+                return Err(format!(
+                    "strategy config {}: [account] needs size > 0 and risk_usd > 0",
+                    path.display()
+                ));
+            }
+            Some(AccountSpec {
+                size: a.size,
+                risk_usd: a.risk_usd,
+                products,
+            })
+        }
+    };
 
     // Validate the merged `[strategy]` table against the knob registry. This
     // replaces serde's `deny_unknown_fields` and is strictly stronger: it
@@ -852,6 +937,7 @@ pub fn load_strategy(path: &Path, context: Context) -> Result<ResolvedStrategy, 
         assets: acc.assets,
         contracts,
         roll_adjust: acc.roll_adjust.unwrap_or(false),
+        account,
         sources,
         exec_sources,
         params,
