@@ -35,7 +35,7 @@ use crate::paper::{self, PaperTrader, TickStore};
 use crate::session::{self, Session};
 use crate::strategy::{BuildContext, MarketData, SharedSeries, Strategy, StrategyFactory};
 use crate::trace::{self, AssetStats, TraceConfig, TraceHandle, TraceSink};
-use crate::{data, fees, params, strategy_config};
+use crate::{cache, data, fees, params, strategy_config};
 
 use chrono::NaiveDateTime;
 use clap::{Parser, Subcommand};
@@ -169,6 +169,93 @@ pub struct ReplayArgs {
     /// only the other assets' trace files are not written. Default: all.
     #[arg(long = "trace-asset")]
     pub trace_asset: Vec<String>,
+
+    /// Keep this run's JSON report in this directory, and return a kept
+    /// report instead of replaying when one was made from the same inputs:
+    /// the same engine, arguments, config and script files, and market data
+    /// (see [`crate::cache`]). Default: `BACKTEST_CACHE_DIR`, else off.
+    /// Applies to a run that writes a JSON report and is not traced.
+    #[arg(long = "cache-dir")]
+    pub cache_dir: Option<String>,
+
+    /// Replay even when a kept report matches, and keep the new one.
+    #[arg(long)]
+    pub recompute: bool,
+}
+
+/// The base key of a run's kept results: everything on the command line that
+/// changes the trades, and the engine itself. The data directories are left
+/// out on purpose: the data is matched by what the files hold, so the same
+/// bars reached through another path are the same input.
+fn cache_base_key(args: &ReplayArgs) -> String {
+    let canon = |p: &Option<String>| -> String {
+        match p {
+            Some(p) => std::fs::canonicalize(p)
+                .map(|c| c.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| p.clone()),
+            None => String::new(),
+        }
+    };
+    let exe = std::env::current_exe()
+        .map(|p| cache::file_sha(&p))
+        .unwrap_or_else(|_| "unknown".to_string());
+    cache::key_of(&[
+        "v1".to_string(),
+        exe,
+        format!("asset={:?}", args.asset),
+        format!("exclude={:?}", args.exclude_asset),
+        format!("base_interval={}", args.base_interval),
+        format!("timeframe={:?}", args.timeframe),
+        format!("strategy={}", canon(&args.config_strategy)),
+        format!("fill={}", canon(&args.config_fill)),
+        format!("from={:?}", args.from),
+        format!("to={:?}", args.to),
+        format!("warmup_days={}", args.warmup_days),
+        format!("fee_schedule={:?}", args.fee_schedule),
+        format!("factory={:?}", args.factory),
+        format!("roll_adjust={}", args.roll_adjust),
+        format!("streaming={}", args.streaming),
+        // Read by the tick fill model at run time.
+        format!("ICT_TICK_CHASE={:?}", std::env::var("ICT_TICK_CHASE").ok()),
+    ])
+}
+
+/// Write the JSON report to the `--json-sidecar` path. True when written.
+fn write_sidecar(path: &str, body: &str) -> bool {
+    if let Some(parent) = Path::new(path).parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match std::fs::write(path, body) {
+        Ok(_) => {
+            eprintln!("Wrote JSON report: {path}");
+            true
+        }
+        Err(e) => {
+            eprintln!("warning: could not write {path}: {e}");
+            false
+        }
+    }
+}
+
+/// Finish a run from a kept report: the sidecar and the JSON output are the
+/// kept body, byte for byte. The text table is not rebuilt.
+fn emit_kept(body: &str, kept: &Path, json_sidecar: Option<&str>, want_json: bool) {
+    eprintln!(
+        "{}: {} (same inputs; --recompute replays)",
+        cache::REUSED_MARKER,
+        kept.display()
+    );
+    if let Some(path) = json_sidecar {
+        write_sidecar(path, body);
+    }
+    if want_json {
+        println!("{body}");
+    } else {
+        println!(
+            "Same inputs as a kept run, not replayed. Report: {}",
+            json_sidecar.unwrap_or(&kept.to_string_lossy())
+        );
+    }
 }
 
 /// Parse the process command line and run it against these factories.
@@ -591,10 +678,43 @@ fn run_replay(args: ReplayArgs, factories: &[&dyn StrategyFactory]) {
     let want_json = args.output == "json";
     let json_sidecar = args.json_sidecar.clone();
     let streaming = args.streaming;
+    // ── Kept results ───────────────────────────────────────────────────────
+    // Only for a run whose product is the JSON report. A traced run's product
+    // is the trace, and a text-only run has nothing to keep.
+    let cache_root = args
+        .cache_dir
+        .clone()
+        .or_else(|| std::env::var("BACKTEST_CACHE_DIR").ok())
+        .filter(|d| !d.is_empty());
+    let recompute = args.recompute;
+    let mut kept = match cache_root {
+        Some(root) if args.trace.is_none() && (want_json || json_sidecar.is_some()) => {
+            Some(cache::Cache::open(Path::new(&root), &cache_base_key(&args)))
+        }
+        _ => None,
+    };
     let run = resolve(args, factories).unwrap_or_else(|e| {
         eprintln!("error: {e}");
         std::process::exit(1);
     });
+
+    // The data files, before any of them is opened: when a kept run was
+    // matched under these exact files, nothing needs loading.
+    let stat_key = kept.as_ref().map(|_| {
+        let dir_refs: Vec<&Path> = run.data_dirs.iter().map(|p| p.as_path()).collect();
+        let mut files =
+            data::run_data_files(&run.assets, &dir_refs, &run.sources, run.tick_mode);
+        if run.split_feed {
+            files.extend(data::run_data_files(&run.assets, &dir_refs, &run.exec_sources, false));
+        }
+        cache::stat_key(&files)
+    });
+    if let (Some(c), Some(stat), false) = (kept.as_mut(), stat_key.as_ref(), recompute) {
+        if let Some((body, path)) = c.find_by_stat(stat) {
+            emit_kept(&body, &path, json_sidecar.as_deref(), want_json);
+            return;
+        }
+    }
 
     // ── Load ───────────────────────────────────────────────────────────────
     let (asset_candles, mut asset_ticks) = load_run_data(&run);
@@ -602,6 +722,16 @@ fn run_replay(args: ReplayArgs, factories: &[&dyn StrategyFactory]) {
         eprintln!("error: no candles loaded for any asset in the requested range.");
         std::process::exit(1);
     }
+    let mut data_hash = kept.as_ref().map(|_| {
+        let mut h = cache::DataHasher::new();
+        for (asset, candles) in &asset_candles {
+            h.candles("candles", asset, candles);
+            if let Some(ticks) = asset_ticks.get(asset) {
+                h.ticks(asset, ticks);
+            }
+        }
+        h
+    });
 
     let total_candles: usize = asset_candles.iter().map(|(_, c)| c.len()).sum();
 
@@ -641,6 +771,9 @@ fn run_replay(args: ReplayArgs, factories: &[&dyn StrategyFactory]) {
                 std::process::exit(1);
             }
             eprintln!("  {asset}: {} execution candles", candles.len());
+            if let Some(h) = data_hash.as_mut() {
+                h.candles("exec", asset, &candles);
+            }
             book.insert(asset.clone(), paper::ExecSeries::new(&candles));
         }
         book
@@ -648,6 +781,18 @@ fn run_replay(args: ReplayArgs, factories: &[&dyn StrategyFactory]) {
         HashMap::new()
     };
     let exec_book = &exec_book;
+
+    // The files changed but the bars in the window may not have: a kept run
+    // over the same data still answers.
+    let data_key = data_hash.take().map(|h| h.finish());
+    if let (Some(c), Some(data), Some(stat), false) =
+        (kept.as_mut(), data_key.as_ref(), stat_key.as_ref(), recompute)
+    {
+        if let Some((body, path)) = c.find_by_data(data, stat) {
+            emit_kept(&body, &path, json_sidecar.as_deref(), want_json);
+            return;
+        }
+    }
 
     // Every series, shared with every strategy for cross-asset reads. The
     // per-asset loops below iterate their own handle under a read guard —
@@ -768,17 +913,17 @@ fn run_replay(args: ReplayArgs, factories: &[&dyn StrategyFactory]) {
         None
     };
 
-    let mut sidecar_written = false;
-    if let (Some(path), Some(ref body)) = (json_sidecar.as_ref(), json.as_ref()) {
-        if let Some(parent) = Path::new(path).parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        match std::fs::write(path, body) {
-            Ok(_) => {
-                sidecar_written = true;
-                eprintln!("Wrote JSON report: {path}");
-            }
-            Err(e) => eprintln!("warning: could not write {path}: {e}"),
+    let sidecar_written = match (json_sidecar.as_ref(), json.as_ref()) {
+        (Some(path), Some(body)) => write_sidecar(path, body),
+        _ => false,
+    };
+
+    if let (Some(c), Some(data), Some(stat), Some(body)) =
+        (kept.as_ref(), data_key.as_ref(), stat_key.as_ref(), json.as_ref())
+    {
+        match c.store(cache::reads(), data, stat, body) {
+            Ok(p) => eprintln!("Kept result: {}", p.display()),
+            Err(e) => eprintln!("warning: could not keep the result: {e}"),
         }
     }
 

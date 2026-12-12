@@ -730,6 +730,36 @@ step(id, "gap",   #{ zone: [g.far, g.near], from: g.ts, label: "entry gap" });
 Entry, stop and target are already on the trade; a script does not repeat
 them as steps.
 
+## Kept results: the same run is not replayed twice
+
+    backtest replay --strategy my.toml --fill lens.toml \
+      --json-sidecar out/report.json --cache-dir ~/.cache/backtest
+
+With `--cache-dir` (or `BACKTEST_CACHE_DIR`), a run that writes a JSON report
+keeps it. A later run made from the same inputs writes that report back,
+byte for byte, and exits without replaying. `--recompute` replays anyway and
+replaces the kept report.
+
+A kept report is returned only when all of these are unchanged:
+
+- the engine executable, the strategy and fill file paths, the assets, the
+  window, the timeframes and the other arguments that change the trades;
+- every file the kept run read: config files, the script and any script
+  beside it, files a script loaded with `toml_load`. The engine notes each
+  file as it reads it, so the list is what the run opened;
+- the market data: the candles and ticks the run loads, after the window
+  bound, source scaling and roll adjustment.
+
+The data directories are not part of the match, so the same bars reached
+through another path are the same input. A data file that changed outside
+the window (a live file that gained newer bars) still matches, at the cost
+of loading the data to compare it. When the files are untouched, nothing is
+loaded.
+
+A traced run is never looked up or kept. On a match the text table is not
+rebuilt: stderr carries `Reused kept result: <path>` and the report is the
+JSON. `src/cache.rs` has the layout.
+
 ## Trade management
 
 Independent of signal logic, the harness can move a stop to breakeven at a

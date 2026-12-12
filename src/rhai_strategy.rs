@@ -990,6 +990,20 @@ impl RhaiStrategy {
             );
         }
 
+        // The script is an input of the run, and so is any module it imports:
+        // those resolve beside it, so every script in its directory is noted.
+        crate::cache::note_file(path);
+        if let Some(dir) = path.parent() {
+            let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                for e in rd.flatten() {
+                    let p = e.path();
+                    if p.extension().is_some_and(|x| x == "rhai") {
+                        crate::cache::note_file(&p);
+                    }
+                }
+            }
+        }
         let ast = engine.compile_file(path.to_path_buf())?;
         let mut scope = Scope::new();
         let _ = engine.eval_ast_with_scope::<Dynamic>(&mut scope, &ast)?;
@@ -1937,6 +1951,7 @@ fn register_api(engine: &mut Engine) {
         |path: &str| -> Result<Dynamic, Box<EvalAltResult>> {
             let text = std::fs::read_to_string(path)
                 .map_err(|e| Box::<EvalAltResult>::from(format!("toml_load({path:?}): {e}")))?;
+            crate::cache::note_read(Path::new(path), text.as_bytes());
             let v: toml::Value = text
                 .parse()
                 .map_err(|e| Box::<EvalAltResult>::from(format!("toml_load({path:?}): {e}")))?;

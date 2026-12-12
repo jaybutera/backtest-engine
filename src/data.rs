@@ -537,6 +537,35 @@ pub fn load_asset_candles_with_sources(
     all
 }
 
+/// Every data file a run over `assets` opens: each asset's candle files, in
+/// the order [`load_asset_candles_with_sources`] reads them, then its tick
+/// files when `ticks` is set, as [`load_asset_ticks`] finds them.
+pub fn run_data_files(
+    assets: &[String],
+    data_dirs: &[&Path],
+    sources: &SourceMap,
+    ticks: bool,
+) -> Vec<PathBuf> {
+    let iv = crate::models::base_interval();
+    let mut out: Vec<PathBuf> = Vec::new();
+    for asset in assets {
+        let srcs = sources.sources_for(asset);
+        for src in &srcs {
+            out.extend(files_for_stem(&src.stem, &iv, data_dirs));
+        }
+        if ticks {
+            let mut stems: Vec<String> = srcs.into_iter().map(|s| s.stem).collect();
+            if !stems.iter().any(|s| s == asset) {
+                stems.push(asset.clone());
+            }
+            for stem in &stems {
+                out.extend(tick_file_for_stem(stem, data_dirs));
+            }
+        }
+    }
+    out
+}
+
 /// Remove contract-roll discontinuities from a continuous futures series.
 ///
 /// A continuous 1m file stitched from successive contracts carries a price

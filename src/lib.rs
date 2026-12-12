@@ -81,6 +81,7 @@
 
 pub mod account;
 pub mod atr;
+pub mod cache;
 pub mod data;
 pub mod driver;
 pub mod events;

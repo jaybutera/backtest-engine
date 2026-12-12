@@ -391,6 +391,7 @@ impl ResolvedFill {
 pub fn load_fill(path: &Path) -> Result<ResolvedFill, String> {
     let content = std::fs::read_to_string(path)
         .map_err(|e| format!("reading fill config {}: {e}", path.display()))?;
+    crate::cache::note_read(path, content.as_bytes());
     let f: FillFile = toml::from_str(&content).map_err(|e| {
         format!(
             "parsing fill config {}: {e}\n  (a fill file may contain ONLY a [fill] table with \
@@ -434,6 +435,7 @@ pub fn legacy_fill_keys_in_strategy(path: &Path) -> Vec<String> {
     let Ok(content) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
+    crate::cache::note_read(path, content.as_bytes());
     let Ok(value) = content.parse::<toml::Value>() else {
         return Vec::new();
     };
@@ -456,10 +458,9 @@ pub fn legacy_fill_keys_in_strategy(path: &Path) -> Vec<String> {
 /// validate. A cheap generic re-parse breaks that cycle.
 pub fn peek_strategy_factory(path: &Path) -> Option<String> {
     fn read(path: &Path) -> Option<toml::Value> {
-        std::fs::read_to_string(path)
-            .ok()?
-            .parse::<toml::Value>()
-            .ok()
+        let content = std::fs::read_to_string(path).ok()?;
+        crate::cache::note_read(path, content.as_bytes());
+        content.parse::<toml::Value>().ok()
     }
     let child = read(path)?;
     if let Some(name) = child.get("factory").and_then(|v| v.as_str()) {
@@ -692,6 +693,7 @@ fn resolve_relative(base_file: &Path, p: &str) -> PathBuf {
 fn read_file(path: &Path) -> Result<StrategyFile, String> {
     let content = std::fs::read_to_string(path)
         .map_err(|e| format!("reading strategy config {}: {e}", path.display()))?;
+    crate::cache::note_read(path, content.as_bytes());
     toml::from_str(&content).map_err(|e| format!("parsing strategy config {}: {e}", path.display()))
 }
 
