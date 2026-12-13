@@ -35,7 +35,7 @@ use crate::paper::{self, PaperTrader, TickStore};
 use crate::session::{self, Session};
 use crate::strategy::{BuildContext, MarketData, SharedSeries, Strategy, StrategyFactory};
 use crate::trace::{self, AssetStats, TraceConfig, TraceHandle, TraceSink};
-use crate::{data, fees, params, strategy_config};
+use crate::{data, fees, params, rolls, strategy_config};
 
 use chrono::NaiveDateTime;
 use clap::{Parser, Subcommand};
@@ -664,6 +664,44 @@ fn run_replay(args: ReplayArgs, factories: &[&dyn StrategyFactory]) {
     let market = &market;
     let run = &run;
 
+    // ── Contract rolls ─────────────────────────────────────────────────────
+    // A series with a roll table is traded one contract at a time (see
+    // `rolls`). The table belongs to the first source stem of the asset.
+    let mut asset_rolls: HashMap<String, Vec<data::ContractRoll>> = HashMap::new();
+    {
+        let dir_refs: Vec<&Path> = run.data_dirs.iter().map(|p| p.as_path()).collect();
+        for (asset, _) in &asset_series {
+            let Some(src) = run.sources.sources_for(asset).into_iter().next() else {
+                continue;
+            };
+            match data::load_rolls(&src.stem, &dir_refs) {
+                Ok(Some(r)) => {
+                    eprintln!("  {asset}: roll table {}_rolls.csv, {} contracts", src.stem, r.len());
+                    asset_rolls.insert(asset.clone(), r);
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    eprintln!("error: roll table: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
+    if !asset_rolls.is_empty() {
+        let why = if streaming {
+            Some("--streaming does not split a series at its rolls.")
+        } else if run.tick_mode {
+            Some("tick fill mode does not split a series at its rolls.")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            eprintln!("error: {why}");
+            std::process::exit(1);
+        }
+    }
+    let asset_rolls = &asset_rolls;
+
     // ── One thread per asset ───────────────────────────────────────────────
     // Scoped threads: the factory is borrowed, not `'static`, and every
     // per-asset strategy is built on its own thread from that borrow. Each
@@ -677,42 +715,116 @@ fn run_replay(args: ReplayArgs, factories: &[&dyn StrategyFactory]) {
             .into_iter()
             .map(|(asset_str, series)| {
                 let ticks = asset_ticks.remove(&asset_str).unwrap_or_default();
+                let rolls_for: Option<Vec<data::ContractRoll>> = asset_rolls.get(&asset_str).cloned();
                 scope.spawn(move || {
-                    let mut pt = run.build_trader();
-                    if run.tick_mode && !ticks.is_empty() {
-                        pt.tick_store = Some(TickStore::new(ticks));
-                    }
-                    if let Some(ex) = exec_book.get(&asset_str) {
-                        pt.exec_book
-                            .insert(models::asset_id(&asset_str), ex.clone());
-                        if let Some(tick) = exec_tick_for(run, &asset_str) {
-                            pt.exec_tick.insert(models::asset_id(&asset_str), tick);
-                        }
-                    }
                     let th = run.open_trace(&asset_str);
-                    let strategy = run.build_strategy(&asset_str, market, th.clone());
-
-                    let mut session = Session::new(market.clone(), false, false);
-                    session.add_asset(&asset_str, strategy, &run.timeframes, pt);
-                    if let Some(h) = &th {
-                        session.attach_trace(&asset_str, h.clone());
-                    }
-
+                    let dirs: Vec<&Path> = run.data_dirs.iter().map(|p| p.as_path()).collect();
                     let guard = series.read();
-                    for candle in guard.iter() {
-                        session.push(candle);
-                    }
                     let n_candles = guard.len();
-                    drop(guard);
+                    // One segment per contract when the series has a roll
+                    // table; otherwise the whole series is one segment and
+                    // this loop is the plain single run.
+                    let segs = rolls::segments(&guard, rolls_for.as_deref().unwrap_or(&[]));
+                    let mut ticks = Some(ticks);
+                    let mut done: Vec<PaperTrader> = Vec::with_capacity(segs.len());
+                    let mut warmed_n = 0usize;
+                    for (i, seg) in segs.iter().enumerate() {
+                        let mut pt = run.build_trader();
+                        if run.tick_mode {
+                            if let Some(t) = ticks.take().filter(|t| !t.is_empty()) {
+                                pt.tick_store = Some(TickStore::new(t));
+                            }
+                        }
+                        if let Some(ex) = exec_book.get(&asset_str) {
+                            pt.exec_book
+                                .insert(models::asset_id(&asset_str), ex.clone());
+                            if let Some(tick) = exec_tick_for(run, &asset_str) {
+                                pt.exec_tick.insert(models::asset_id(&asset_str), tick);
+                            }
+                        }
+                        if let (Some(h), Some(c)) = (&th, &seg.contract) {
+                            h.set_run_tag(c);
+                        }
+                        let strategy = run.build_strategy(&asset_str, market, th.clone());
+                        let mut session = Session::new(market.clone(), false, false);
+                        session.add_asset(&asset_str, strategy, &run.timeframes, pt);
+                        if let Some(h) = &th {
+                            session.attach_trace(&asset_str, h.clone());
+                        }
 
-                    let (_, pt) = session
-                        .finish()
-                        .pop()
-                        .expect("the asset was registered");
-                    eprintln!(
-                        "  {asset_str} done: {} candles, {} trades",
-                        n_candles, pt.opportunities_taken
-                    );
+                        // Warm the fresh strategy on the contract's own bars
+                        // from before it became the front month, when they
+                        // are on disk and the segment starts at the roll.
+                        let mut warm: Option<(NaiveDateTime, usize, HashMap<String, usize>)> = None;
+                        if let (Some(c), Some(from)) = (&seg.contract, seg.from) {
+                            let first = guard[seg.start].timestamp;
+                            if first - from < chrono::Duration::days(4) {
+                                let (w0, w1) = rolls::warmup_window(from);
+                                let bars = data::load_contract_candles(
+                                    c, &asset_str, &dirs, Some(w0), Some(w1),
+                                );
+                                for b in &bars {
+                                    session.push(b);
+                                }
+                                if let Some(lastb) = bars.last() {
+                                    session.flatten_for_roll(lastb);
+                                    let pt = session.trader(&asset_str).expect("registered");
+                                    warm = Some((first, pt.opportunities_seen, pt.skips.clone()));
+                                    warmed_n += 1;
+                                }
+                            }
+                        }
+
+                        for candle in &guard[seg.start..seg.end] {
+                            session.push(candle);
+                        }
+                        // A later contract follows: nothing is carried into it.
+                        if i + 1 < segs.len() {
+                            session.flatten_for_roll(&guard[seg.end - 1]);
+                        }
+
+                        let (_, mut pt) = session
+                            .finish()
+                            .pop()
+                            .expect("the asset was registered");
+                        if let Some((first, seen0, skips0)) = warm {
+                            // Whatever the warmup traded was never part of the run.
+                            pt.trades.retain(|t| t.opened_at >= first);
+                            pt.resting_intervals.retain(|r| r.0 >= first);
+                            pt.opportunities_taken = pt.trades.len();
+                            pt.opportunities_seen = pt.opportunities_seen.saturating_sub(seen0);
+                            for (k, n) in skips0 {
+                                if let Some(v) = pt.skips.get_mut(&k) {
+                                    *v = v.saturating_sub(n);
+                                }
+                            }
+                        }
+                        if let Some(c) = &seg.contract {
+                            pt.tag_ids(c);
+                        }
+                        done.push(pt);
+                    }
+                    drop(guard);
+                    if let Some(h) = &th {
+                        h.set_run_tag("");
+                    }
+                    let n_segs = done.len();
+                    let pt = if n_segs == 1 {
+                        done.pop().expect("one segment")
+                    } else {
+                        session::merge_traders(run.build_trader(), done, None)
+                    };
+                    if rolls_for.is_some() {
+                        eprintln!(
+                            "  {asset_str} done: {} candles, {} trades, {} contracts ({} warmed on their own bars)",
+                            n_candles, pt.opportunities_taken, n_segs, warmed_n
+                        );
+                    } else {
+                        eprintln!(
+                            "  {asset_str} done: {} candles, {} trades",
+                            n_candles, pt.opportunities_taken
+                        );
+                    }
                     let stats = th.map(|h| (asset_str.clone(), h.finish()));
                     (pt, stats)
                 })
@@ -887,7 +999,18 @@ pub fn load_run_data(
             eprintln!("  {asset}: no candles in range, skipping");
             continue;
         }
-        if run.roll_adjust {
+        // A series with a roll table is traded one contract at a time (see
+        // `rolls`), on the prices that printed: it is never roll-adjusted.
+        let stem = run.sources.sources_for(asset).into_iter().next().map(|s| s.stem);
+        let has_table = stem
+            .as_deref()
+            .is_some_and(|s| matches!(data::load_rolls(s, &dir_refs), Ok(Some(_))));
+        if run.roll_adjust && has_table {
+            eprintln!(
+                "  {asset}: {} candles (roll table present: split by contract, roll_adjust not applied)",
+                candles.len()
+            );
+        } else if run.roll_adjust {
             let n = data::roll_adjust(&mut candles, 600);
             eprintln!(
                 "  {asset}: {} candles ({n} roll splices adjusted)",

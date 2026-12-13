@@ -537,6 +537,86 @@ pub fn load_asset_candles_with_sources(
     all
 }
 
+/// One contract's turn as the front month of a continuous series: its bars
+/// start at `from` (UTC). See [`crate::rolls`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContractRoll {
+    pub from: NaiveDateTime,
+    pub contract: String,
+}
+
+/// Parse a roll table: a `from_utc,contract` header, then one row per
+/// contract in time order. `from_utc` is `YYYY-MM-DD` (00:00) or
+/// `YYYY-MM-DDTHH:MM:SS`.
+pub fn parse_rolls(text: &str) -> Result<Vec<ContractRoll>, String> {
+    let mut out: Vec<ContractRoll> = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || (i == 0 && line.starts_with("from_utc")) {
+            continue;
+        }
+        let (when, contract) = line
+            .split_once(',')
+            .ok_or_else(|| format!("line {}: expected `from_utc,contract`", i + 1))?;
+        let when = when.trim();
+        let from = NaiveDateTime::parse_from_str(when, "%Y-%m-%dT%H:%M:%S")
+            .or_else(|_| {
+                chrono::NaiveDate::parse_from_str(when, "%Y-%m-%d")
+                    .map(|d| d.and_hms_opt(0, 0, 0).unwrap())
+            })
+            .map_err(|_| format!("line {}: bad time {when:?}", i + 1))?;
+        let contract = contract.trim();
+        if contract.is_empty() {
+            return Err(format!("line {}: empty contract", i + 1));
+        }
+        if out.last().is_some_and(|p| p.from >= from) {
+            return Err(format!("line {}: rows must be in ascending time order", i + 1));
+        }
+        out.push(ContractRoll { from, contract: contract.to_string() });
+    }
+    Ok(out)
+}
+
+/// The roll table for a source `stem`: `<stem>_rolls.csv` in the first data
+/// dir that has one. `None` when there is none (the series is not a stitched
+/// futures file, or nobody has recorded its rolls). A table that does not
+/// parse is an error, not a missing table.
+pub fn load_rolls(stem: &str, data_dirs: &[&Path]) -> Result<Option<Vec<ContractRoll>>, String> {
+    for dir in data_dirs {
+        let path = dir.join(format!("{stem}_rolls.csv"));
+        if !path.exists() {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        return parse_rolls(&text)
+            .map(Some)
+            .map_err(|e| format!("{}: {e}", path.display()));
+    }
+    Ok(None)
+}
+
+/// One contract's own candles, from `contracts/<contract>_<interval>.parquet`
+/// in the first data dir that has it, bounded by `[start, end]`. Empty when
+/// no such file exists.
+pub fn load_contract_candles(
+    contract: &str,
+    asset: &str,
+    data_dirs: &[&Path],
+    start: Option<NaiveDateTime>,
+    end: Option<NaiveDateTime>,
+) -> Vec<Candle> {
+    let iv = crate::models::base_interval();
+    for dir in data_dirs {
+        let path = dir.join("contracts").join(format!("{contract}_{iv}.parquet"));
+        if path.exists() {
+            let mut c = load_parquet(&path, asset, start, end);
+            c.sort_by_key(|c| c.timestamp);
+            return c;
+        }
+    }
+    Vec::new()
+}
+
 /// Remove contract-roll discontinuities from a continuous futures series.
 ///
 /// A continuous 1m file stitched from successive contracts carries a price
@@ -1007,6 +1087,26 @@ pub fn last_timestamp_us(path: &Path) -> std::io::Result<Option<i64>> {
         }
     }
     Ok(max_ts)
+}
+
+#[cfg(test)]
+mod roll_table_tests {
+    use super::*;
+
+    #[test]
+    fn a_roll_table_parses_dates_and_times() {
+        let r = parse_rolls("from_utc,contract\n2026-06-15,ESU6\n2026-09-14T00:00:00,ESZ6\n").unwrap();
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].contract, "ESU6");
+        assert_eq!(r[1].from.to_string(), "2026-09-14 00:00:00");
+    }
+
+    #[test]
+    fn a_roll_table_out_of_order_or_malformed_is_an_error() {
+        assert!(parse_rolls("from_utc,contract\n2026-09-14,ESZ6\n2026-06-15,ESU6\n").is_err());
+        assert!(parse_rolls("from_utc,contract\nnot-a-date,ESZ6\n").is_err());
+        assert!(parse_rolls("from_utc,contract\n2026-09-14\n").is_err());
+    }
 }
 
 #[cfg(test)]

@@ -185,6 +185,27 @@ impl Session {
         }
     }
 
+    /// Flatten one asset's book on `candle`, the last bar of a contract:
+    /// every open position closes at its close and every resting entry is
+    /// cancelled (see [`PaperTrader::flatten_for_roll`]). Returns the book
+    /// events this caused (empty unless `record_events`).
+    pub fn flatten_for_roll(&mut self, candle: &Candle) -> Vec<BookEvent> {
+        let Some(pt) = self.pipeline.traders.get_mut(&candle.asset) else {
+            return Vec::new();
+        };
+        pt.flatten_for_roll(candle);
+        let events = pt.take_events();
+        if let Some(t) = self.traces.get(&candle.asset) {
+            t.set_bar(candle);
+            write_book_events(t, &events);
+        }
+        if self.record_events {
+            events
+        } else {
+            Vec::new()
+        }
+    }
+
     /// The current book of one asset, for snapshots and diagnostics.
     pub fn trader(&self, asset: &str) -> Option<&PaperTrader> {
         self.pipeline.traders.get(&models::asset_id(asset))
@@ -368,6 +389,54 @@ mod tests {
             .with_score(5.0)
             .with_entry_stop(self.entry, self.stop)]
         }
+    }
+
+    /// On a contract's last bar an open position closes at that bar's close
+    /// with reason `roll`, a resting order is cancelled, and tagging makes
+    /// the ids unique across contracts.
+    #[test]
+    fn a_roll_flattens_the_book() {
+        let aid = asset_id("SESS_ROLL");
+        let mk = |fire_on, entry, stop| {
+            let mut s = Session::new(MarketData::new(), false, true);
+            s.add_asset(
+                "SESS_ROLL",
+                Box::new(EmitOnce { fire_on, seen: 0, entry, stop }),
+                &[],
+                PaperTrader::new(0.0, 2.0, 300),
+            );
+            s
+        };
+
+        // An open long: filled at 100, last bar of the contract closes at 101.
+        let mut open = mk(1, 100.0, 98.0);
+        open.push(&bar(aid, 0, 101.0, 101.5, 100.5, 101.0));
+        open.push(&bar(aid, 1, 101.0, 101.2, 99.5, 100.5));
+        let last = bar(aid, 2, 100.5, 101.2, 100.2, 101.0);
+        open.push(&last);
+        let events = open.flatten_for_roll(&last);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            BookEvent::Closed { reason: crate::events::ExitReason::Roll, .. }
+        )));
+        let (_, mut pt) = open.finish().pop().unwrap();
+        assert!(pt.open_trades.is_empty());
+        assert_eq!(pt.trades.len(), 1);
+        assert_eq!(pt.trades[0].closed_at, Some(last.timestamp));
+        assert!((pt.trades[0].r_pnl - 0.5).abs() < 1e-9, "closed at 101 on 2 of risk");
+        let id = pt.trades[0].opportunity_id.clone();
+        pt.tag_ids("ESZ6");
+        assert_eq!(pt.trades[0].opportunity_id, format!("{id}-ESZ6"));
+
+        // A resting order that never filled: cancelled, no trade.
+        let mut resting = mk(1, 90.0, 88.0);
+        resting.push(&bar(aid, 0, 101.0, 101.5, 100.5, 101.0));
+        let last = bar(aid, 1, 101.0, 101.2, 100.5, 100.8);
+        resting.push(&last);
+        resting.flatten_for_roll(&last);
+        assert!(resting.trader("SESS_ROLL").unwrap().pending_ids().is_empty());
+        let (_, pt) = resting.finish().pop().unwrap();
+        assert!(pt.trades.is_empty());
     }
 
     /// The same candles through a raw pipeline (the pre-session loop body)

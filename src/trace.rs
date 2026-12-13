@@ -161,6 +161,9 @@ pub struct TraceSink {
     failed: Cell<bool>,
     truncated_at: Cell<Option<i64>>,
     tf_names: RefCell<HashMap<u16, String>>,
+    /// Appended to every record's run id (`-<tag>`); empty = none. Set per
+    /// contract in a run split at rolls, where ids restart with each contract.
+    run_tag: RefCell<String>,
 }
 
 impl std::fmt::Debug for TraceSink {
@@ -217,6 +220,7 @@ impl TraceSink {
             failed: Cell::new(false),
             truncated_at: Cell::new(None),
             tf_names: RefCell::new(HashMap::new()),
+            run_tag: RefCell::new(String::new()),
         };
         let opened = std::fs::create_dir_all(&cfg.dir)
             .and_then(|_| File::create(cfg.dir.join(&file)));
@@ -340,6 +344,11 @@ impl TraceSink {
         self.last_snap_day.set(self.cur_b.get().div_euclid(86_400));
     }
 
+    /// Tag every later record's run id with `-<tag>` (see `run_tag`).
+    pub fn set_run_tag(&self, tag: &str) {
+        *self.run_tag.borrow_mut() = tag.to_string();
+    }
+
     /// Write one record. A no-op when `!on()`. `v` and `cmp` are written as
     /// given; NaN and infinities inside them must already be `null` (every
     /// `serde_json::Value` built from an `f64` is).
@@ -373,7 +382,13 @@ impl TraceSink {
         line.push_str(",\"ph\":\"");
         line.push_str(self.phase.get().as_str());
         line.push_str(&format!("\",\"q\":{q},\"run\":"));
-        push_str_json(&mut line, run);
+        let tag = self.run_tag.borrow();
+        if tag.is_empty() {
+            push_str_json(&mut line, run);
+        } else {
+            push_str_json(&mut line, &format!("{run}-{tag}"));
+        }
+        drop(tag);
         if let Some(p) = p {
             line.push_str(",\"p\":");
             push_str_json(&mut line, p);

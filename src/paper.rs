@@ -3114,6 +3114,47 @@ impl PaperTrader {
     /// as a loss, a flat or positive one as inconclusive — a management exit
     /// is neither a stop-out nor a target hit.
     pub fn close_open_at_market(&mut self, opportunity_id: &str, candle: &Candle) -> bool {
+        self.close_open_with(opportunity_id, candle, ExitReason::Management)
+    }
+
+    /// Close every open position at `candle`'s close and cancel every resting
+    /// entry, so the book is flat. The driver calls this on the last bar of a
+    /// contract (see [`crate::rolls`]): a position cannot be carried into the
+    /// next contract, and an order resting at the old contract's price means
+    /// nothing in the new one.
+    pub fn flatten_for_roll(&mut self, candle: &Candle) {
+        for id in self.pending_ids() {
+            self.cancel_pending_by_id(&id, candle.timestamp);
+        }
+        let open: Vec<String> = self
+            .open_trades
+            .iter()
+            .map(|t| t.opportunity_id.clone())
+            .collect();
+        for id in open {
+            self.close_open_with(&id, candle, ExitReason::Roll);
+        }
+    }
+
+    /// Append `-<tag>` to every opportunity id this trader holds. A run split
+    /// by contract builds a fresh strategy per contract, and a script numbers
+    /// its ids from zero each time; the tag (the contract symbol) keeps the
+    /// merged ledger's ids unique.
+    pub fn tag_ids(&mut self, tag: &str) {
+        fn rekey<V>(m: &mut HashMap<String, V>, tag: &str) {
+            let old = std::mem::take(m);
+            m.extend(old.into_iter().map(|(k, v)| (format!("{k}-{tag}"), v)));
+        }
+        for t in &mut self.trades {
+            t.opportunity_id = format!("{}-{tag}", t.opportunity_id);
+        }
+        rekey(&mut self.trade_netting, tag);
+        rekey(&mut self.trade_ready_at, tag);
+        rekey(&mut self.trade_steps, tag);
+        rekey(&mut self.l2_annotations, tag);
+    }
+
+    fn close_open_with(&mut self, opportunity_id: &str, candle: &Candle, reason: ExitReason) -> bool {
         let Some(pos) = self
             .open_trades
             .iter()
@@ -3134,7 +3175,7 @@ impl PaperTrader {
             result,
             r,
             candle.timestamp,
-            ExitReason::Management,
+            reason,
         );
         self.watermarks.remove(&trade.opportunity_id);
         self.partial_taken.remove(&trade.opportunity_id);

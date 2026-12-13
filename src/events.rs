@@ -41,6 +41,9 @@ pub enum ExitReason {
     /// An opposite fill in the same contract closed it: the account holds
     /// one net position per contract. See [`crate::account`].
     Netted,
+    /// The contract stopped being the front month: the position was closed
+    /// at the last bar before the roll. See [`crate::rolls`].
+    Roll,
 }
 
 impl ExitReason {
@@ -54,6 +57,7 @@ impl ExitReason {
             ExitReason::Derisk => "derisk",
             ExitReason::Management => "management",
             ExitReason::Netted => "netted",
+            ExitReason::Roll => "roll",
         }
     }
 }

@@ -556,6 +556,26 @@ them at load: each gap detected at a UTC-day boundary is added to every bar
 before it, anchoring the series at the latest contract's prices. It rewrites
 prices, so it is off by default.
 
+A series with a roll table is not adjusted at all: it is traded one contract
+at a time. `<stem>_rolls.csv` next to the candle files lists, in order, the
+first UTC instant of each contract's turn as the front month:
+
+```text
+from_utc,contract
+2026-06-15,ESU6
+2026-09-14,ESZ6
+```
+
+The driver cuts the series at every row. Each contract gets a fresh strategy
+and a fresh book; on a contract's last bar every open position is closed at
+that bar's close (exit reason `roll`) and every resting order is cancelled;
+opportunity ids carry the contract (`orb_ES_12-ESZ6`). When
+`contracts/<SYMBOL>_1m.parquet` holds a contract's own bars from before its
+turn, the last 10 days of them warm the strategy up first and anything
+traded there is discarded; without it the strategy starts cold at the roll.
+`roll_adjust` is ignored for such a series, and streaming and tick fill mode
+refuse it.
+
 A fill lens can also decide what a gapped exit costs. By default a stop
 that the bar opens through is booked at the stop price, and a target the
 bar opens through at the target. `exit_gap_at_open = true` books both at

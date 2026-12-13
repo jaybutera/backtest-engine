@@ -62,6 +62,8 @@ struct StrategyFile {
     /// Remove contract-roll discontinuities from every loaded series before
     /// the strategy sees it (see [`crate::data::roll_adjust`]). Off by
     /// default: it rewrites prices, so a run must opt in knowingly.
+    /// A series that has a roll table is split by contract instead and is
+    /// never adjusted (see [`crate::rolls`]).
     roll_adjust: Option<bool>,
     /// The futures account the run trades through (`[account]`): starting
     /// balance, the default risk budget of a trade and the default sizing

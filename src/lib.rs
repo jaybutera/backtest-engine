@@ -95,6 +95,7 @@ pub mod paper;
 pub mod params;
 pub mod pipeline;
 pub mod rhai_strategy;
+pub mod rolls;
 pub mod session;
 pub mod strategy;
 pub mod strategy_config;
