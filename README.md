@@ -628,6 +628,24 @@ position at the bar's close as a taker fill. A moved stop keeps the planned
 `|entry - stop|` as the R unit, so moving it to breakeven books a 0R exit
 rather than rescaling the trade.
 
+## Queueing runs
+
+`scripts/jobs.py` is a small job server for when several people, scripts or
+agents backtest on one machine. It runs a fixed number of jobs at once, keeps
+the history and output of every job, and needs only Python. Write
+`~/.backtest-jobs/config.toml` (the keys are in `jobs.py --help`), then:
+
+    scripts/jobs.py serve                                # leave running
+    scripts/jobs.py run my_preset.toml --from 2024-01-01 # queue and wait for the result
+    scripts/jobs.py submit sweep_*.toml                  # queue many, returns ids
+    scripts/jobs.py wait 12-27
+    scripts/jobs.py ls
+
+A job is a commit of your strategies repo plus arguments, run in its own clone
+of that commit, so work must be committed and can be edited freely once
+queued. The same queue is available as JSON over HTTP (`GET /jobs`). There is
+no login; keep it on localhost or a private network.
+
 ## Layout
 
     src/            engine: data, fills, fees, accounting, config
@@ -640,7 +658,7 @@ rather than rescaling the trade.
     config/strategy/ strategy presets
     config/strategy/private/  optional: a private preset tree, gitignored
     scripts/        backtest and ensemble runners, the Databento fetcher,
-                    the synthetic generator, the parameter sweep
+                    the synthetic generator, the parameter sweep, the job server
 
 ## Private strategies
 
