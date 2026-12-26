@@ -636,6 +636,7 @@ the history and output of every job, and needs only Python. Write
 `~/.backtest-jobs/config.toml` (the keys are in `jobs.py --help`), then:
 
     scripts/jobs.py serve                                # leave running
+    scripts/jobs.py open rsi-study "RSI exits on 5m"     # the project this checkout's jobs go to
     scripts/jobs.py run my_preset.toml --from 2024-01-01 # queue and wait for the result
     scripts/jobs.py submit sweep_*.toml                  # queue many, returns ids
     scripts/jobs.py wait 12-27
@@ -643,7 +644,10 @@ the history and output of every job, and needs only Python. Write
 
 A job is a commit of your strategies repo plus arguments, run in its own clone
 of that commit, so work must be committed and can be edited freely once
-queued. The same queue is available as JSON over HTTP (`GET /jobs`). There is
+queued. Every job belongs to a project, so several people or agents can work at
+once and each be followed alone; the built-in `established` project takes only
+commits on the trunk branch. The queue, the projects and their results are
+available as JSON over HTTP (`GET /jobs`, `/projects`, `/runs`). There is
 no login; keep it on localhost or a private network.
 
 ## Layout

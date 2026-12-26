@@ -1,12 +1,15 @@
 """scripts/jobs.py end to end: a real server, a throwaway repo, a stand-in runner."""
 
+import json
 import os
 import re
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -20,6 +23,11 @@ branch = subprocess.check_output(["git", "branch", "--show-current"], text=True)
 print("start", time.time(), flush=True)
 if body == "slow": time.sleep(float(os.environ.get("NAP", "1")))
 print("ran", body, "on", branch, sys.argv[2:], "end", time.time())
+if len(body) == 12:
+    Path(os.environ["RESULTS"], body).mkdir(exist_ok=True)
+    Path(os.environ["RESULTS"], body, "record.json").write_text(
+        '{"note": "n", "metrics": {"trades": 3}, "inputs": {"a": 1}}')
+    print("saved", body)
 sys.exit(body == "bad")
 """
 
@@ -36,10 +44,17 @@ def box(tmp_path):
     (state / "config.toml").write_text(
         f'repo = "{repo}"\nrunner = ["{sys.executable}", "{tmp_path}/runner.py"]\n'
         'slots = 2\nenv = ["NAP"]\n'
+        f'results = "{tmp_path}"\nrecord = "^saved ([0-9a-f]{{12}})"\n'
     )
 
     class Box:
         env = {**os.environ, "JOBS_DIR": str(state), "JOBS_URL": f"http://127.0.0.1:{port}"}
+        env["RESULTS"] = str(tmp_path)
+        root = repo
+
+        def get(self, path):
+            with urllib.request.urlopen(self.env["JOBS_URL"] + path) as r:
+                return json.loads(r.read())
 
         def git(self, *a):
             subprocess.run(
@@ -87,6 +102,7 @@ def box(tmp_path):
     b = Box()
     b.git("init", "-qb", "study")
     b.start()
+    assert "opened p" in b.jobs("open", "p")[1]
     yield b
     b.stop()
 
@@ -154,3 +170,69 @@ def test_server_down(box):
     code, text = box.jobs("submit", "a.toml")
     assert code == 1 and "no job server at" in text
     box.start()
+
+
+def test_a_job_needs_an_open_project(box):
+    box.write(a="good")
+    (box.root / ".git/jobs-project").unlink()
+    code, text = box.jobs("submit", "a.toml")
+    assert code == 1 and "no project" in text
+    assert "not open" in box.jobs("submit", "a.toml", "--project", "typo")[1]
+    assert box.jobs("run", "a.toml", "--project", "p")[0] == 0
+    box.jobs("close", "p")
+    assert "is closed" in box.jobs("submit", "a.toml", "--project", "p")[1]
+    assert "rejoined p, 1 jobs" in box.jobs("open", "p")[1]
+    assert box.jobs("open")[1].strip() == "p"
+    assert "lowercase" in box.jobs("open", "Not_ok")[1]
+
+
+def test_established_takes_only_trunk_commits(box):
+    box.write(a="good")
+    box.git("branch", "master")
+    assert box.jobs("run", "a.toml", "--project", "established")[0] == 0
+    box.write(a="tweaked")
+    assert "is not on master" in box.jobs("submit", "a.toml", "--project", "established")[1]
+    assert "stays open" in box.jobs("close", "established")[1]
+
+
+def test_each_worktree_has_its_own_project(box, tmp_path):
+    box.write(a="good")
+    box.git("worktree", "add", "-q", str(tmp_path / "wt"))
+    cmd = [sys.executable, JOBS, "open", "other", "a", "second", "idea"]
+    subprocess.run(cmd, cwd=tmp_path / "wt", env=box.env, check=True, capture_output=True)
+    assert box.jobs("open")[1].strip() == "p"
+    other = next(p for p in box.get("/projects") if p["name"] == "other")
+    assert other["note"] == "a second idea" and other["jobs"] == 0
+
+
+def test_runs_lists_a_projects_results_and_open_jobs(box):
+    box.write(a="aaaa11112222", b="bad", c="slow")
+    box.jobs("open", "q")
+    box.jobs("run", "a.toml")
+    box.jobs("run", "a.toml", "b.toml", "--project", "p")
+    box.jobs("run", "a.toml", "--project", "p")
+    p, q, both = (box.get("/runs" + s) for s in ("?project=p", "?project=q", ""))
+    assert [(r["id"], r["job"], r["trades"], r["note"]) for r in p["runs"]] == [
+        ("aaaa11112222", 4, 3, "n")
+    ]
+    assert "inputs" not in p["runs"][0]
+    assert [(j["args"], j["state"]) for j in p["jobs"]] == [(["b.toml"], "failed")]
+    assert [r["job"] for r in q["runs"]] == [1] and q["jobs"] == []
+    assert len(both["runs"]) == 1
+    (Path(box.env["RESULTS"]) / "aaaa11112222/record.json").unlink()
+    assert box.get("/runs")["runs"] == []
+
+
+def test_a_database_from_before_projects_is_upgraded(box):
+    box.write(a="good")
+    box.jobs("run", "a.toml")
+    box.stop()
+    db = sqlite3.connect(Path(box.env["JOBS_DIR"]) / "jobs.db")
+    db.execute("ALTER TABLE jobs DROP COLUMN project")
+    db.execute("ALTER TABLE jobs DROP COLUMN record")
+    db.execute("DROP TABLE projects")
+    db.commit()
+    db.close()
+    box.start()
+    assert box.get("/jobs/1")["project"] == ""
+    assert [p["name"] for p in box.get("/projects")] == ["established"]
