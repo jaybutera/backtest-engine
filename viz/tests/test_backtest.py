@@ -316,7 +316,7 @@ def test_default_fill_when_param_absent(viz_root):
 def test_pinned_fill_used_when_param_absent(viz_root):
     """No `fill` in the payload → the strategy's `[viz] fill` pin, not DEFAULT_FILL.
 
-    The pfam / rfam presets are graded with open_1m; running them
+    The legs / rfam presets are graded with open_1m; running them
     under the global default misprices their stops . The preset declares its lens and the run
     records that the pin was the rung taken.
     """
@@ -911,7 +911,7 @@ def test_compose_preserves_child_script_table(viz_root):
     grandparent but used to drop [script] — and for cfam_combo the
     [script] table IS the candidate (two per-asset knobs over cfam), so a
     composed run silently became its own baseline. Nested
-    [script.per_asset.<ASSET>] tables must survive too (the pfam legs).
+    [script.per_asset.<ASSET>] tables must survive too (the legs legs).
     """
     import tomllib
 
@@ -922,7 +922,7 @@ def test_compose_preserves_child_script_table(viz_root):
         'base = "selfcontained.toml"\n'
         '[strategy]\nmin_score = 7.0\n'
         "[script]\ntf_secs = 900\n"
-        '[script.per_asset.GC]\ntf_secs = 1800\nrsi_buy = 35.0\n'
+        '[script.per_asset.GC]\ntf_secs = 1800\nentry_level = 35.0\n'
     )
     path = srv.VizServer._write_ui_strategy(
         "combo.toml",
@@ -931,7 +931,7 @@ def test_compose_preserves_child_script_table(viz_root):
     )
     doc = tomllib.loads(Path(path).read_text())
     assert doc["script"]["tf_secs"] == 900
-    assert doc["script"]["per_asset"]["GC"] == {"tf_secs": 1800, "rsi_buy": 35.0}
+    assert doc["script"]["per_asset"]["GC"] == {"tf_secs": 1800, "entry_level": 35.0}
     assert doc["strategy"]["min_score"] == 7.0
 
 
@@ -1338,12 +1338,12 @@ def test_list_strategies_one_dir_per_strategy(tmp_path, monkeypatch):
 
 def _picker_root(tmp_path: Path) -> Path:
     root = tmp_path / "strategies"
-    for d in ("trend", "cfam", "pfam", "fill"):
+    for d in ("trend", "cfam", "legs", "fill"):
         (root / d).mkdir(parents=True)
     for name in (
         "trend/trend_scan.toml", "trend/trend.toml",
         "cfam/cfam.toml", "cfam/cfam_rr35.toml",
-        "pfam/rsi_gc.toml", "pfam/rsi_gc_long.toml",
+        "legs/leg_gc.toml", "legs/leg_gc_long.toml",
     ):
         (root / name).write_text("factory = 'rhai'\n")
     return root
@@ -1355,18 +1355,18 @@ def test_list_strategies_picker_allowlist(tmp_path, monkeypatch, caplog):
     presets stay runnable by name). Allowlist names with no file are dropped."""
     root = _picker_root(tmp_path)
     (root / "_picker.toml").write_text(
-        'presets = ["pfam/rsi_gc.toml", "trend/trend_scan.toml",\n'
+        'presets = ["legs/leg_gc.toml", "trend/trend_scan.toml",\n'
         '           "cfam/cfam.toml", "gone/missing.toml",\n'
         '           "trend/trend_scan.toml"]\n'
     )
     monkeypatch.setattr(srv, "STRATEGY_DIR", root)
     assert srv._list_strategies() == [
-        "pfam/rsi_gc.toml", "trend/trend_scan.toml", "cfam/cfam.toml",
+        "legs/leg_gc.toml", "trend/trend_scan.toml", "cfam/cfam.toml",
     ]
     assert "gone/missing.toml" in caplog.text
     assert srv._list_strategies(True) == [
         "cfam/cfam.toml", "cfam/cfam_rr35.toml",
-        "pfam/rsi_gc.toml", "pfam/rsi_gc_long.toml",
+        "legs/leg_gc.toml", "legs/leg_gc_long.toml",
         "trend/trend.toml", "trend/trend_scan.toml",
     ]
     # The allowlist file itself is never a preset.
@@ -1449,7 +1449,7 @@ def test_run_span_days():
 def test_range_subdir_presets(viz_root):
     """Presets live as "<dir>/<file>.toml" since 2026-08-23; the range hint
     must accept them. A fully sourced subdir preset ranges over its files; a
-    sourceless single-asset preset (pfam/rsi_es, rfam/osc_es)
+    sourceless single-asset preset (legs/leg_es, rfam/osc_es)
     ranges over ITS asset's parquet, not the HL fleet's window."""
     from datetime import datetime as _dt
 
@@ -1461,7 +1461,7 @@ def test_range_subdir_presets(viz_root):
     (sdir / "sub" / "selfcontained.toml").write_text(
         (sdir / "selfcontained.toml").read_text()
     )
-    (sdir / "sub" / "rsi_es.toml").write_text('factory = "rhai"\nassets = ["ES"]\n')
+    (sdir / "sub" / "leg_es.toml").write_text('factory = "rhai"\nassets = ["ES"]\n')
     ts = [_dt(2021, 8, 1, 22, m) for m in range(5)] + [_dt(2021, 8, 3, 0, 0)]
     pl.DataFrame({"timestamp": ts}).write_parquet(viz_root / "data" / "ES_1m.parquet")
     s = _mk_server(viz_root)
@@ -1473,7 +1473,7 @@ def test_range_subdir_presets(viz_root):
                 "/api/backtest/range?dataset=live.toml&strategy=sub/selfcontained.toml")).json()
             assert (r["earliest"], r["latest"]) == ("2026-08-18", "2026-08-18")
             r = await (await client.get(
-                "/api/backtest/range?dataset=live.toml&strategy=sub/rsi_es.toml")).json()
+                "/api/backtest/range?dataset=live.toml&strategy=sub/leg_es.toml")).json()
             assert (r["earliest"], r["latest"]) == ("2021-08-01", "2021-08-03")
             assert r["assets"] == ["ES"]
             # Unknown / traversing names fall back to the fleet default.
@@ -1501,7 +1501,7 @@ def _write_archive_dataset(root: Path) -> None:
 
     sdir = root / "config" / "strategy"
     ddir = root / "config" / "datasets"
-    (sdir / "rsi_nq.toml").write_text(
+    (sdir / "leg_nq.toml").write_text(
         "# Strategy: NQ leg, feed-native (no [[source]]).\n"
         'assets = ["NQ"]\n'
         "[strategy]\nmin_score = 0.0\n"
@@ -1559,19 +1559,19 @@ def test_range_and_candles_follow_pinned_dirs(viz_root):
         client = await _client(s)
         try:
             r = await (await client.get(
-                "/api/backtest/range?dataset=archive.toml&strategy=rsi_nq.toml")).json()
+                "/api/backtest/range?dataset=archive.toml&strategy=leg_nq.toml")).json()
             assert r["earliest"] == "2020-03-02" and r["latest"] == "2020-03-02"
             assert r["earliest_full"] == "2020-03-02"
             # Unpinned ("live"): the viz's default ranging view is data/<stem>.
             r = await (await client.get(
-                "/api/backtest/range?dataset=live.toml&strategy=rsi_nq.toml")).json()
+                "/api/backtest/range?dataset=live.toml&strategy=leg_nq.toml")).json()
             assert r["earliest"] == "2026-08-18"
         finally:
             await client.close()
 
     _run(scenario())
-    assert srv._estimate_run_candles("rsi_nq.toml", "archive.toml") == 7
-    assert srv._estimate_run_candles("rsi_nq.toml", "live.toml") == 5
+    assert srv._estimate_run_candles("leg_nq.toml", "archive.toml") == 7
+    assert srv._estimate_run_candles("leg_nq.toml", "live.toml") == 5
 
 
 def test_run_threads_pinned_dirs_and_labels_dataset(viz_root):
@@ -1584,17 +1584,17 @@ def test_run_threads_pinned_dirs_and_labels_dataset(viz_root):
         client = await _client(s)
         try:
             st = await _run_and_wait(client, {
-                "strategy": "rsi_nq.toml", "dataset": "archive.toml",
+                "strategy": "leg_nq.toml", "dataset": "archive.toml",
                 "fill": "market_hybrid.toml",
                 "from": "2020-03-02", "to": "2020-03-02",
             })
             assert st["running"] is False and st.get("error") is None, st
             env_txt = (viz_root / "data" / "_last_env.txt").read_text().splitlines()
             assert env_txt[2] == "data/historical", env_txt
-            assert st["meta"]["uid"] == "rsi_nq×market_hybrid×archive@2020-03-02..2020-03-02"
+            assert st["meta"]["uid"] == "leg_nq×market_hybrid×archive@2020-03-02..2020-03-02"
             # An unpinned dataset leaves the engine on its default dirs.
             st = await _run_and_wait(client, {
-                "strategy": "rsi_nq.toml", "dataset": "live.toml",
+                "strategy": "leg_nq.toml", "dataset": "live.toml",
                 "fill": "market_hybrid.toml",
             })
             env_txt = (viz_root / "data" / "_last_env.txt").read_text().splitlines()
@@ -1617,7 +1617,7 @@ def test_run_preflight_globs_pinned_dirs(viz_root):
         client = await _client(s)
         try:
             resp = await client.post("/api/backtest/run", json={
-                "strategy": "rsi_nq.toml", "dataset": "archive.toml",
+                "strategy": "leg_nq.toml", "dataset": "archive.toml",
             })
             assert resp.status == 400
             body = await resp.json()
@@ -1649,7 +1649,7 @@ def test_chart_candles_come_from_archive_shards(viz_root):
 
 def test_rewarm_false_keeps_long_window_continuous(viz_root):
     """`[viz] rewarm = false`: a warmup-annotated preset over a multi-year
-    window runs as ONE segment with its warmup (the pfam README recipe);
+    window runs as ONE segment with its warmup (the legs README recipe);
     without the knob the same window splits into re-warmed years."""
     sdir = viz_root / "config" / "strategy"
     (sdir / "continuous.toml").write_text(
@@ -1758,7 +1758,7 @@ def test_feed_extension_source_does_not_pin_dataset(viz_root):
 
 def test_compose_merges_strategy_and_dataset_contracts(viz_root):
     """Dataset [[contract]] specs are merged per asset with the strategy's own,
-    because the rust loader replaces a base's contract list wholesale: pfam's
+    because the rust loader replaces a base's contract list wholesale: legs's
     ES spec must survive a dataset that adds xyz:SP500, and the dataset's spec
     wins where both name the same asset."""
     import tomllib
@@ -1791,7 +1791,7 @@ def test_dataset_backing_none_of_the_strategy_brings_its_instruments(viz_root):
     """A source-only dataset that backs none of the strategy's assets runs the
     strategy's rules on the instruments it maps (trend-v2 xyz: assets on
     vendor_full -> ES/NQ/...). One that backs any of them keeps the
-    strategy's list (pfam rsi_nq on vendor_full stays NQ-only)."""
+    strategy's list (legs leg_nq on vendor_full stays NQ-only)."""
     import tomllib
 
     _write_constrained_presets(viz_root)

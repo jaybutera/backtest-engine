@@ -173,7 +173,7 @@ then runs over design, and a run that touches the other two is counted.
     <root>/datasets/*.toml    dataset presets
     <root>/<name>/debugger/   optional: the strategy's decision diagram for /replay
 
-It takes the place of the demos in `config/`. Without the variable, a checkout
+It takes the place of the examples in `config/`. Without the variable, a checkout
 in `config/strategy/private` does the same.
 
 ## Running a backtest from the page

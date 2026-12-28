@@ -24,8 +24,8 @@ class Settings:
     # Presets: one tree holding strategies, with fill/ and datasets/ inside it
     # or, as in this repo's config/, beside it.
     strategies: Path | None = None
-    default_strategy: str = "rsi_atr.toml"
-    default_fill: str = "market_on_open.toml"
+    default_strategy: str = "example.toml"
+    default_fill: str = "market_hybrid.toml"
     default_dataset: str = "local.toml"
     # The strategy whose <root>/<strategy>/debugger/ holds the decision diagram
     # the replay page draws, if any.
@@ -53,9 +53,9 @@ class Settings:
         own = self.env("STRATEGIES_DIR")
         if own or self.strategies:
             return Path(own).expanduser() if own else self.strategies
-        demos = self.workspace / "config" / "strategy"
-        # A private preset repo cloned here (gitignored) takes the demos' place.
-        return demos / "private" if (demos / "private").is_dir() else demos
+        examples = self.workspace / "config" / "strategy"
+        # A private preset repo cloned here (gitignored) takes the examples' place.
+        return examples / "private" if (examples / "private").is_dir() else examples
 
     def presets(self, kind: str) -> Path:
         """The fill/ or datasets/ folder that goes with the strategies: inside

@@ -11,11 +11,11 @@
 # Environment:
 #   BT_STRATEGIES_DIR  a tree of your own presets: <name>/*.toml, fill/ and
 #                      datasets/ (default: config/strategy/private when it
-#                      exists, else the demos in config/)
+#                      exists, else the examples in config/)
 #   BT_STRATEGY     strategy preset, a path or a name under that tree
-#                   (default: config/strategy/rsi_atr.toml)
+#                   (default: config/strategy/example.toml)
 #   BT_FILL         fill lens preset, a path or a name under its fill/
-#                   (default: config/fill/market_on_open.toml)
+#                   (default: config/fill/market_hybrid.toml)
 #   BT_ASSETS       run only these assets (space-separated)
 #   BT_TIMEFRAMES   higher timeframes to aggregate (space-separated)
 #   BT_DATA_DIRS    candle dirs, searched in order (space-separated)
@@ -64,8 +64,8 @@ resolve() {
   fi
   echo "$name"
 }
-STRATEGY="$(resolve "${BT_STRATEGY:-config/strategy/rsi_atr.toml}" "$ROOT")"
-FILL="$(resolve "${BT_FILL:-config/fill/market_on_open.toml}" "$ROOT/fill" "$ROOT/../fill" config/fill)"
+STRATEGY="$(resolve "${BT_STRATEGY:-config/strategy/example.toml}" "$ROOT")"
+FILL="$(resolve "${BT_FILL:-config/fill/market_hybrid.toml}" "$ROOT/fill" "$ROOT/../fill" config/fill)"
 
 DATE_ARGS=()
 EXTRA=()

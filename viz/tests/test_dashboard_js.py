@@ -68,9 +68,9 @@ def test_three_axes_with_dates():
 
 
 def test_archive_link_round_trips_the_server_uid():
-    """The uid the server stamps on the pfam archive run parses back whole."""
-    assert _parse("pfam/rsi_nq×open_1m×vendor_full@2019-09-01..2021-08-01") == {
-        "strategy": "pfam/rsi_nq.toml",
+    """The uid the server stamps on the legs archive run parses back whole."""
+    assert _parse("legs/leg_nq×open_1m×vendor_full@2019-09-01..2021-08-01") == {
+        "strategy": "legs/leg_nq.toml",
         "fill": "open_1m.toml",
         "dataset": "vendor_full.toml",
         "from": "2019-09-01",
@@ -129,7 +129,7 @@ def test_no_value_is_null():
 #
 # "Explicit" on the page is the user's own dropdown pick, remembered together
 # with the pin it was made under (`stored`); a ?bt= link's lens is passed as
-# `urlFill` and outranks everything at load. A pfam preset pins open_1m, the
+# `urlFill` and outranks everything at load. A legs preset pins open_1m, the
 # trend presets pin market_hybrid_a, a hidden reference port may pin nothing.
 
 def test_link_fill_beats_everything():
@@ -145,7 +145,7 @@ def test_user_pick_under_same_pin_beats_pin():
 
 
 def test_pin_beats_user_pick_made_under_another_pin():
-    """trend (pick exec_lens) → pfam: the pfam pin wins — the mismatch
+    """trend (pick exec_lens) → legs: the legs pin wins — the mismatch
     the pins exist to prevent."""
     stored = {"fill": "exec_lens.toml", "pin": "market_hybrid_a.toml"}
     assert _resolve(None, stored, "open_1m.toml") == {"fill": "open_1m.toml", "mode": "pin"}
@@ -193,7 +193,7 @@ def _select(names, chosen, default):
 
 
 DEFAULT_STRATEGY = "trend/trend_scan.toml"
-PICKER = [DEFAULT_STRATEGY, "pfam/osc.toml"]
+PICKER = [DEFAULT_STRATEGY, "legs/osc.toml"]
 
 
 def test_off_allowlist_strategy_is_coerced_when_absent_from_the_list():
@@ -204,7 +204,7 @@ def test_off_allowlist_strategy_is_coerced_when_absent_from_the_list():
     value — see the two tests below.
     """
     assert _select(PICKER, "cfam/cfam.toml", DEFAULT_STRATEGY) == DEFAULT_STRATEGY
-    assert _select(PICKER, "pfam/osc.toml", DEFAULT_STRATEGY) == "pfam/osc.toml"
+    assert _select(PICKER, "legs/osc.toml", DEFAULT_STRATEGY) == "legs/osc.toml"
 
 
 def test_hidden_preset_survives_when_appended_to_the_list():
@@ -288,13 +288,13 @@ assert.notEqual(keyOf({record_id:'original:77'}),keyOf({record_id:'peer:77'}));
 def test_asset_subset_rides_on_the_dataset_token():
     """`dataset[A,B]` names the assets a run kept; the dataset axis itself is
     the token without the suffix. An empty list is refused."""
-    got = _parse("pfam/osc×open_1m×live[ES,xyz:CL]@2026-06-01..2026-07-31")
+    got = _parse("legs/osc×open_1m×live[ES,xyz:CL]@2026-06-01..2026-07-31")
     assert got == {
-        "strategy": "pfam/osc.toml", "fill": "open_1m.toml", "dataset": "live.toml",
+        "strategy": "legs/osc.toml", "fill": "open_1m.toml", "dataset": "live.toml",
         "assets": ["ES", "xyz:CL"], "from": "2026-06-01", "to": "2026-07-31",
     }
-    assert "assets" not in _parse("pfam/osc×open_1m×live")
-    assert "error" in _parse("pfam/osc×open_1m×live[]")
+    assert "assets" not in _parse("legs/osc×open_1m×live")
+    assert "error" in _parse("legs/osc×open_1m×live[]")
 
 
 EQUITY = DASHBOARD.parent / "equity.html"

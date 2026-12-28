@@ -59,7 +59,7 @@ report "personal path"       '/home/(casper|ec2-user)'
 report "remote host"         '(ssh|scp|rsync)[[:space:]]+[a-z]+@'
 
 # ── Broker / venue integrations that do not belong in a backtest engine ────
-# The data vendor is not on this list: the demo's bring-your-own-key fetch
+# The data vendor is not on this list: the bring-your-own-key fetch
 # script (scripts/fetch-databento.py) and the README name it on purpose.
 report "venue integration"   '\b(hyperliquid|tradovate|tradier|dukascopy)\b'
 

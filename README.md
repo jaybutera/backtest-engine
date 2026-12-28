@@ -8,8 +8,7 @@ timeframe aggregation, a fill simulator you can swap between optimistic and
 pessimistic models, a fee schedule, R-multiple accounting, and a warmup-jitter
 ensemble runner. You supply the signal logic behind a small trait; the harness
 handles everything downstream of "I want to enter here, with this stop and
-this target." One real strategy ships with it as the demo, with the script that fetches
-the futures bars it runs on and the results it produced on them.
+this target." The strategies that ship with it are small examples of the interface, not edges.
 
 ## Why the fill model gets its own axis
 
@@ -86,14 +85,14 @@ has to clear whichever horizon is longer.
 ## Quick start
 
     cargo build --release
-    scripts/backtest.sh
+    uv run scripts/synth-data.py
+    scripts/backtest.sh -a SYNTH
 
-That runs the demo strategy, `config/strategy/rsi_atr.toml`, on every
-contract it lists (`data/ES_1m.parquet`, `NQ`, `GC`), prints the trade table
-with a per-contract breakdown, and writes `data/backtest_trades.json`. `-a ES`
-restricts it to one leg. The bars come from Databento with your own key (see
-The demo); with no key, `uv run scripts/synth-data.py` writes a synthetic
-file and `scripts/backtest.sh -a SYNTH` runs on that. Then:
+The second line writes a synthetic candle file, so no market data or API key
+is needed. The third runs the bundled example strategy
+(`config/strategy/example.toml`, a moving-average crossover) on it, prints the
+trade table and writes `data/backtest_trades.json`. To use real bars, see
+Supplying data. Then:
 
     uv run viz serve
 
@@ -102,93 +101,26 @@ curve and each trade's entry, stop, target and fill marked. `--from` and
 `--to` restrict the report window; `BT_STRATEGY` and `BT_FILL` pick another
 preset or lens.
 
-## The demo
+## Supplying data
 
-The demo strategy is `scripts/rhai/rsi_atr.rhai`: an RSI-ATR pullback from
-the private system this engine was extracted from, with the parameters each
-leg ran with. It aggregates the 1-minute stream into working-timeframe
-windows. At the first candle of a new window it buys when the last closed bar
-is above its EMA, RSI 14 has just re-crossed the buy level from below, and
-that bar closed up and above the previous bar's high; sells are the mirror.
-The stop sits one ATR(14) from the signal close, the target at 2.5 R, one
-position at a time. Entries are market-on-open orders;
-`config/fill/market_on_open.toml` races them against the rest of the bar and
-books a gapped exit at the open. The preset, `config/strategy/rsi_atr.toml`,
-lists the three contracts the strategy ran on, each with the parameters it
-ran with:
+Nothing in `data/` is tracked. With no key, `uv run scripts/synth-data.py`
+writes a random-walk file shaped like an equity session and
+`scripts/backtest.sh -a SYNTH` runs on it.
 
-| Asset | Contract | Window | EMA | RSI levels | Cooldown |
-|---|---|---|---|---|---|
-| `ES` | E-mini S&P 500, $50/pt, $4.30 round turn | 30 min | 200 | 40 / 60 | 8 h after 2 losses |
-| `NQ` | E-mini Nasdaq-100, $20/pt, $4.30 round turn | 15 min | 200 | 40 / 60 | none |
-| `GC` | COMEX gold, $100/pt, $5.30 round turn | 30 min | 100 | 35 / 65 | none |
-
-The shared keys sit in the preset's `[script]` table and each leg's changes
-in `[script.per_asset.<ASSET>]`; the engine builds one script instance per
-asset, and the script's `init()` merges its asset's block over the shared
-keys. The legs run on their own threads and the report merges their ledgers,
-with a per-asset table; `-a ES` runs one leg on its own.
-
-### The data
-
-The bars are continuous front-month 1-minute series from Databento's
-`GLBX.MDP3` dataset (CME Globex), schema `ohlcv-1m`, requested with parent
-symbology (`ES.FUT`, `NQ.FUT`, `GC.FUT`) and stitched unadjusted at a
-volume-based daily roll; `roll_adjust = true` in the preset removes the roll
-steps at load. Databento licenses the bars to the account that downloads
-them, so the repo ships the fetch script and not the files:
+For real futures bars, `scripts/fetch-databento.py` builds continuous
+front-month 1-minute series from Databento's `GLBX.MDP3` dataset (CME Globex),
+schema `ohlcv-1m`, with your own key:
 
     export DATABENTO_API_KEY=...
     uv run scripts/fetch-databento.py        # ES and NQ from 2019-08-01, GC from 2010-06-06
 
-The script quotes the cost before it downloads anything. Quoted by
-Databento's `metadata.get_cost` on 2026-08-24 at the dataset's
-`ohlcv-1m` rate of $70 per GB: ES $14.52, NQ $13.17, GC $56.90 from
-2010-06-06 (or $28.73 from 2019-08-01), for the full ranges through that
-day. ES and NQ start where the reference files start, GC on the dataset's
-first day; every window runs to the day you fetch, and there is no chosen
-end date.
-
-### The results
-
-Output of the preset above, one leg at a time, on bars through 2026-08-23,
-fees included, with the commands that produce them:
-
-    scripts/backtest.sh -a ES --from 2019-09-01 --warmup-days 60
-    scripts/backtest.sh -a NQ --from 2019-09-01 --warmup-days 60
-    scripts/backtest.sh -a GC --from 2010-07-01 --warmup-days 60
-
-| Leg | Report window | Candles | Trades | Win rate | Gross, R | Fees, R | Net, R | Deepest drawdown, R |
-|---|---|---|---|---|---|---|---|---|
-| ES | 2019-09-01 to 2026-08-23 | 2,492,102 | 867 | 29.9% | +36.8 | 10.1 | +26.7 | -34.9 |
-| NQ | 2019-09-01 to 2026-08-23 | 2,492,071 | 1,920 | 30.2% | +105.6 | 20.5 | +85.1 | -56.1 |
-| GC | 2010-07-01 to 2026-08-23 | 5,649,974 | 349 | 35.8% | +90.6 | 6.7 | +83.9 | -22.4 |
-
-The drawdown is the deepest fall of the cumulative net R curve from its
-running peak. The `--from` dates sit a month after the first bar so the
-indicators are seeded before the report starts; `--warmup-days` loads the
-bars before it. The no-argument quick-start run covers the full range of
-every file instead, so it also counts the trades from that first month
-(ES 877, NQ 1,940, GC 350) and reports the three legs merged. Refetching
-extends the window and the numbers move with it.
-The parameters were not fitted to these windows: they are the ones the legs
-ran with, and `scripts/sweep.py` will show you what a fit looks like. Every
-leg's win rate is around a third, which is what a 2.5 R target buys; the
-result lives in the payoff, not the hit rate, and the ensemble section is how
-to find out how much of it survives a shifted start.
-
-The demo exists to show the harness working on a real strategy. It is not a
-recommendation of the strategy.
-
-## Supplying data
-
-Nothing in `data/` is tracked. `scripts/fetch-databento.py` fills it for the
-demo, and `--start`, `--end` and other root symbols (`SI`, `CL`, ...) fetch
-what you want from the same dataset; `--dbn` converts a batch download you
-already have. With no key, `uv run scripts/synth-data.py` writes a random-walk
-file shaped like an equity session and `scripts/backtest.sh -a SYNTH` runs on
-it. It carries no information, which is what makes it a control: a strategy
-that earns on it is fitting noise.
+The script quotes the cost before it downloads anything. `--start`, `--end`
+and other root symbols (`SI`, `CL`, ...) fetch what you want from the same
+dataset; `--dbn` converts a batch download you already have. The series are
+stitched unadjusted at a volume-based daily roll; `roll_adjust = true` in a
+preset removes the roll steps at load. Databento licenses the bars to the
+account that downloads them, so the repo ships the fetch script and not the
+files.
 
 The engine reads parquet, one file per asset per interval, named
 `data/<ASSET>_1m.parquet`. It needs five columns and resolves their names
@@ -656,7 +588,7 @@ no login; keep it on localhost or a private network.
     src/driver.rs   the replay driver: CLI, config, threads, report
     src/strategy.rs the trait, the factory seam, and the types crossing them
     src/rhai_strategy.rs  the Rhai factory and the script-facing API
-    scripts/rhai/   the demo strategy (rsi_atr.rhai) and the example scripts
+    scripts/rhai/   the example strategy scripts
     viz/            web UI (Python)
     config/fill/    fill lenses
     config/strategy/ strategy presets
@@ -666,7 +598,7 @@ no login; keep it on localhost or a private network.
 
 ## Private strategies
 
-The presets committed here are demos. Real strategies generally cannot live in
+The presets committed here are examples. Real strategies generally cannot live in
 a public repo, so the visualizer and the runners also read
 `config/strategy/private/`, which is gitignored and never committed. Point it
 at a private repo of your own:
@@ -675,7 +607,7 @@ at a private repo of your own:
 
 Presets sit one directory per strategy, with sibling `fill/` and `datasets/`
 directories for the other two axes; underscore-prefixed files stay hidden. Such
-a tree takes the place of the demos. It can also live anywhere else, named by
+a tree takes the place of the examples. It can also live anywhere else, named by
 `BT_STRATEGIES_DIR`; `viz/README.md` has the layout.
 
 Keeping it a separate checkout rather than a submodule is deliberate. A
@@ -693,7 +625,7 @@ To update it later, pull inside that directory:
 
 This was extracted from a private trading system. Most of the signal logic
 and the research behind it stayed behind; what is here is the harness it ran
-on, plus the one strategy released as the demo. Extraction was mechanical, so if you find a stray
+on. Extraction was mechanical, so if you find a stray
 reference to something that is not in this repo, it is an oversight — please
 open an issue. `scripts/check-leaks.sh` runs in CI to keep that from
 happening.

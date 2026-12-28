@@ -3,9 +3,9 @@
 # requires-python = ">=3.11"
 # dependencies = ["databento>=0.40", "polars>=1.0"]
 # ///
-"""Fetch the demo's futures bars from Databento and write the engine's parquet files.
+"""Fetch futures bars from Databento and write the engine's parquet files.
 
-The demo runs on continuous front-month 1-minute bars of ES, NQ and GC built
+Builds continuous front-month 1-minute bars of ES, NQ and GC (or any other root)
 from the GLBX.MDP3 dataset (CME Globex MDP 3.0), schema ohlcv-1m, parent
 symbology (`ES.FUT` is every ES outright and calendar spread). This script
 pulls that data with your own key, stitches each symbol's outrights into one
@@ -23,7 +23,7 @@ portal shows) and the download waits for a `y` unless `--yes` is given. The
 data is requested a calendar year at a time so a long GC history does not
 sit in memory as one frame.
 
-Stitching rule, the same one the demo's reference files were built with:
+Stitching rule:
 calendar spreads (symbols containing `-`) are dropped; for each UTC day the
 outright contract with the highest volume that day is the front month; the
 chosen expiry never moves backward. Unadjusted, so every roll leaves a price
@@ -43,9 +43,8 @@ import polars as pl
 
 DATASET = "GLBX.MDP3"
 SCHEMA = "ohlcv-1m"
-# The ranges the published results were run on. Two of the three start where
-# the reference files start; gold goes back to the first day the dataset has.
-DEMO_START = {"ES": date(2019, 8, 1), "NQ": date(2019, 8, 1), "GC": date(2010, 6, 6)}
+# Default first day per symbol. Gold goes back to the first day the dataset has.
+DEFAULT_START = {"ES": date(2019, 8, 1), "NQ": date(2019, 8, 1), "GC": date(2010, 6, 6)}
 
 CANDLE_SCHEMA = {
     "timestamp": pl.Datetime("us"),
@@ -162,8 +161,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    ap.add_argument("symbols", nargs="*", default=list(DEMO_START), help="root symbols (ES NQ GC)")
-    ap.add_argument("--start", type=date.fromisoformat, help="default: the demo's start per symbol")
+    ap.add_argument("symbols", nargs="*", default=list(DEFAULT_START), help="root symbols (ES NQ GC)")
+    ap.add_argument("--start", type=date.fromisoformat, help="default: the start listed per symbol")
     ap.add_argument("--end", type=date.fromisoformat, help="exclusive; default: today")
     ap.add_argument("--out", type=Path, default=Path("data"))
     ap.add_argument("--yes", action="store_true", help="download without asking after the quote")
@@ -190,9 +189,9 @@ def main() -> None:
     plan = []
     for sym in a.symbols:
         sym = sym.upper()
-        start = a.start or DEMO_START.get(sym)
+        start = a.start or DEFAULT_START.get(sym)
         if start is None:
-            sys.exit(f"{sym}: not a demo symbol; pass --start")
+            sys.exit(f"{sym}: no default start; pass --start")
         kw = dict(dataset=DATASET, symbols=[f"{sym}.FUT"], schema=SCHEMA, stype_in="parent",
                   start=start.isoformat(), end=end.isoformat())
         cost = client.metadata.get_cost(**kw)

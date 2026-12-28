@@ -97,7 +97,7 @@ def _backtest_uid(meta: dict) -> str:
     """Canonical single-token descriptor of a backtest run.
 
     Format: `<strategy>×<fill>×<dataset>@<from>..<to>` with .toml stripped,
-    e.g. `rsi_atr×market_on_open×local@2024-01-01..2024-12-31`. A run
+    e.g. `example×market_hybrid×local@2024-01-01..2024-12-31`. A run
     restricted to some of its assets names them after the dataset:
     `…×local[CL,SI]@…`. No spaces —
     the UI renders it as a click-to-copy chip so a run can be quoted verbatim
