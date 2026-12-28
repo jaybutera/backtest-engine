@@ -165,6 +165,19 @@ included as a demonstration of the interface and as a control for engine
 changes (`config/strategy/example.toml` runs it on the ES bars). It
 is not an edge, and it is commented as such.
 
+`scripts/rhai/channel_breakout.rhai` is a second example, a textbook rule on
+real futures bars: buy a 15-minute close above the highest high of the last N
+bars, sell a close below the lowest low, with a 2 ATR stop, a 2 R target, and
+everything closed before the end of the New York session. It has one preset per
+channel length, `config/strategy/channel_breakout.toml` (N = 20) and
+`channel_breakout_10`, `_40` and `_80`:
+
+    BT_STRATEGY=channel_breakout_80.toml BT_FILL=market_on_open.toml \
+        scripts/backtest.sh -a ES --from 2019-09-01 --warmup-days 60
+
+Four lengths on three contracts is twelve tries, so the best of them is the
+most flattered. It is not a recommendation of the strategy.
+
 ### Plugging it in
 
 The binary does not know about your strategy, and you do not fork the engine
