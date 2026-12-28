@@ -2,15 +2,19 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.ico?v=1" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/favicon.svg?v=1" type="image/svg+xml" sizes="any">
 <title>Trade Viz</title>
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<script src="/steps.js"></script>
 <link rel="stylesheet" href="/theme.css">
+<script src="/runs.js"></script>
+<!--__PAGE_STYLES__-->
 <style>
-  /* Page-specific layout on top of the shared 端末 TERMINAL theme (theme.css). */
-  /* dvh tracks the viewport as mobile browser chrome collapses; the vh line
-     stays first as the fallback for engines that don't know dvh. */
-  .app { display: flex; height: 100vh; height: 100dvh; }
+  /* Page-specific layout on top of the shared TERMINAL theme (theme.css). */
+  body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+  .app { display: flex; flex: 1; min-height: 0; }
   .sidebar {
     width: 500px;
     background: var(--panel);
@@ -35,9 +39,22 @@
     margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .06em;
     color: var(--ink); text-transform: none;
   }
-  .chart-header .cjk { color: var(--shu); letter-spacing: .1em; }
   .chart-header .meta { color: var(--dim); font-size: 10px; letter-spacing: .02em; }
   .chart-header .meta::before { content: ""; }
+  .parts { display: flex; flex-wrap: wrap; gap: 4px; }
+  .part-chip {
+    font: inherit; font-size: 11px; color: var(--dim); background: none;
+    border: 1px solid var(--line-hard); border-radius: 2px; padding: 2px 8px; cursor: pointer;
+  }
+  .part-chip:hover:not(:disabled) { border-color: var(--shu); color: var(--ink); }
+  .part-chip.on { color: var(--ink); border-color: var(--shu); background: rgba(255,255,255,.06); font-weight: 700; }
+  .part-chip:disabled { opacity: .4; cursor: default; }
+  .part-chip .n { font-weight: 400; color: var(--dim); margin-left: 5px; }
+  #bt-durability {
+    padding: 6px 12px; border-bottom: 1px solid var(--line);
+    color: var(--dim); font-size: 10px; letter-spacing: .03em; line-height: 1.5;
+  }
+  #bt-durability a { color: var(--ink, inherit); text-decoration: underline; }
   .chart-header .opp-id {
     color: var(--ink); cursor: pointer; text-transform: none;
     border-bottom: 1px dotted var(--dim);
@@ -54,212 +71,175 @@
   }
   .legend span { display: inline-flex; align-items: center; gap: 5px; }
   .legend .swatch { width: 12px; height: 2px; display: inline-block; }
-  .tv-wrap { position: absolute; inset: 0; overflow-y: auto; --amber: #d2a13f; }
-  .tv-story { padding: 4px 22px 48px; max-width: 920px; font-size: 12px; }
-  .story-hdr {
-    margin-top: 20px; padding-top: 14px; border-top: 1px dashed var(--line-hard);
-    color: var(--dim); font-size: 9px; letter-spacing: .18em; text-transform: uppercase;
-  }
-  .story-sub { color: var(--dim); font-size: 10px; margin: 6px 0 12px; }
-  .story-sub b { color: var(--ink); font-weight: 600; }
-  .story-note { color: var(--amber); font-size: 10px; margin: 4px 0 10px; }
-  .st-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  .st-table td {
-    padding: 5px 8px; border-bottom: 1px solid var(--line);
-    vertical-align: top; line-height: 1.5;
-  }
-  .st-utc { color: var(--dim); white-space: nowrap; width: 62px; }
-  /* Options stories span days-to-weeks, so their timestamps carry a date
-     prefix and need the wider column. */
-  .st-table.opt .st-utc { width: 104px; }
-  .st-n { color: var(--dim); text-align: right; width: 24px; }
-  .st-msg { overflow-wrap: anywhere; }
-  .st-chip {
-    font-size: 9px; color: var(--dim); background: rgba(255,255,255,.07);
-    padding: 1px 5px; border-radius: 2px; white-space: nowrap; margin-left: 6px;
-  }
-  .st-chart {
-    display: block; max-width: min(520px, 100%); max-height: 320px;
-    margin: 6px 0 2px; border: 1px solid var(--line); border-radius: 3px;
-    cursor: zoom-in;
-  }
-  tr.st-tick td { background: rgba(255,255,255,.025); }
-  .st-tick .st-utc::before { content: "↳ "; color: var(--line-hard); }
-  .tag {
-    display: inline-block; font-size: 9px; font-weight: 700; letter-spacing: .08em;
-    padding: 0 5px; border-radius: 2px; border: 1px solid; margin-right: 5px;
-    white-space: nowrap; vertical-align: 1px;
-  }
-  .tag.in   { color: var(--win); border-color: var(--win); }
-  .tag.out  { color: var(--amber); border-color: var(--amber); }
-  .tag.rest { color: #58a6ff; border-color: #58a6ff; }
-  .tag.stop { color: var(--ink); border-color: var(--line-hard); }
-  .tag.hold { color: var(--dim); border-color: var(--line); }
-  .tag.fail { color: var(--loss); border-color: var(--loss); }
-  .st-levels { color: var(--dim); margin-right: 8px; white-space: nowrap; }
-  .st-exec { color: var(--dim); font-size: 10px; }
-  .st-reason { color: var(--dim); margin-top: 3px; }
-  .st-reason summary { cursor: pointer; list-style: none; }
-  .st-reason summary::after { content: " ▸"; color: var(--line-hard); }
-  .st-reason[open] summary::after { content: " ▾"; }
-  .st-reason p { margin: 4px 0 0; white-space: pre-wrap; }
-  tr.st-fill td { color: var(--shu); font-size: 11px; background: rgba(232,69,47,.06); }
-  tr.st-bnd td {
-    background: rgba(210,161,63,.10); color: var(--amber);
-    font-size: 10px; letter-spacing: .04em; padding: 5px 8px;
-  }
-  /* Human-in-the-loop rows (options page): the telegram alerts the daemon sent
-     its owner and the owner's free-text replies, interleaved with the trader
-     timeline. Amber = alert sent, red tint = expiry-week escalation, blue
-     tint = the human speaking. */
-  tr.st-alert td { background: rgba(210,161,63,.05); font-size: 11px; }
-  tr.st-alert.esc td { background: rgba(232,69,47,.08); }
-  tr.st-human td { background: rgba(88,166,255,.07); }
-
-  /* ══ Phone: one pane at a time ═════════════════════════════════════════
-     The desktop layout is a 500px sidebar beside a chart. At 390px that is
-     890px of demand for 390px of screen, so below the shared breakpoint the
-     two become stacked panes and #mobile-tabs picks which one is on screen.
-     Each pane fills the viewport minus the tab bar, so neither the list nor
-     the chart ever needs a sideways scroll. */
-  .mobile-tabs { display: none; }
-  @media (max-width: 860px) {
+  @media (max-width: 700px) {
+    /* Every page stacks on a phone (the 500px sidebar alone overflowed it on
+       the chartless and chart pages); the per-page rules below refine heights. */
     .app { flex-direction: column; }
-    .sidebar { width: 100%; border-right: 0; }
-    /* Whichever pane is showing takes the space the other gave up. Both leave
-       room for the fixed tab bar, plus the home-indicator inset on a notched
-       phone. */
-    .app.pane-list .sidebar,
-    .app.pane-chart .chart-area {
-      flex: 1; min-height: 0;
-      padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px));
-    }
-    .app.pane-list .chart-area { display: none; }
-    /* The page header lives INSIDE the sidebar, so hiding the sidebar outright
-       would take the title and the Equity/Refresh nav off the chart pane with
-       it. Keep the header, drop everything below it. */
-    .app.pane-chart .sidebar { flex: 0 0 auto; padding-bottom: 0; }
-    .app.pane-chart .sidebar > *:not(.hdr) { display: none; }
-
-    .mobile-tabs {
-      display: flex;
-      position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
-      background: var(--panel); border-top: 1px solid var(--line-hard);
-      padding-bottom: env(safe-area-inset-bottom, 0px);
-    }
-    .mobile-tabs button {
-      flex: 1; min-height: 48px; border: 0; background: none; color: var(--dim);
-      font: inherit; font-size: 10px; letter-spacing: .16em; text-transform: uppercase;
-      cursor: pointer;
-    }
-    .mobile-tabs button + button { border-left: 1px solid var(--line); }
-    .mobile-tabs button[aria-selected="true"] {
-      background: var(--shu); color: #fff; font-weight: 700;
-    }
-
-    /* At 390px the config grid alone fills the first screen and pushes the
-       trade list below the fold, so on a phone the section header becomes a
-       disclosure and the grid starts closed. The run row, the status line and
-       the progress bar stay outside the fold — on a phone those are what you
-       open the page to look at. */
-    #bt-config-sect { min-height: 44px; cursor: pointer; user-select: none; }
-    #bt-config-sect::before { content: "\25BE"; color: var(--shu); font-size: 11px; }
-    #backtest-config.folded #bt-config-sect::before { content: "\25B8"; }
-    #backtest-config.folded #backtest-controls { display: none; }
-
-    /* The chart header is a single nowrap row on desktop; the meta line is
-       long enough to need every one of these to stay inside 390px. */
-    .chart-header { flex-wrap: wrap; row-gap: 4px; padding: 8px 12px; }
-    .chart-header .meta { flex: 1 1 100%; overflow-wrap: anywhere; line-height: 1.5; }
-    #chart { min-height: 240px; }
-    /* Swatches earn their vertical space on a phone; the marker glossary
-       does not — it is three lines of legend above the chart. */
-    .legend { padding: 6px 12px; gap: 10px; }
-    .legend .legend-verbose { display: none; }
-    /* Trade-story panel (rendered into the chart pane). */
-    .tv-story { padding: 4px 12px 48px; font-size: 12px; }
-    .st-utc, .st-table.opt .st-utc { width: auto; white-space: normal; }
-    .st-n { width: 18px; }
-    .st-chart { max-width: 100%; }
+    .sidebar { width: 100%; min-width: 0; flex: none; max-height: 60vh; border-right: 0; }
+    .chart-area { flex: none; width: 100%; height: 75vh; }
+    select { min-width: 0; max-width: 100%; }
+    .chart-header { flex-wrap: wrap; overflow-wrap: anywhere; }
   }
+  /* Phone navigation gives the list and trade story a full screen each. */
+  .mobile-view-nav, .mobile-filter-toggle { display: none; }
+  @media (max-width: 700px) {
+    .mobile-view-nav { display: flex; gap: 8px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line-hard); }
+    .mobile-view-nav button { flex: 1; min-height: 44px; border: 1px solid var(--line-hard); background: transparent; color: var(--ink); font: inherit; font-size: 14px; }
+    .mobile-view-nav button[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 700; }
+    .mobile-view-nav button:disabled { opacity: .4; }
+    body .app { flex-direction: column; flex: 1; height: auto; min-height: 0; }
+    body .app .sidebar { width: 100%; min-width: 0; flex: 1; height: 100%; max-height: none; border-right: 0; }
+    body .app .chart-area { display: none; width: 100%; height: 100%; min-height: 0; flex: 1; }
+    body.mobile-detail .app .sidebar { display: none; }
+    body.mobile-detail .app .chart-area { display: flex; }
+    .trade-list { min-height: 100px; overscroll-behavior: contain; padding-bottom: env(safe-area-inset-bottom); }
+    .trade, .trade.has-trader { grid-template-columns: 3px minmax(56px,1fr) 58px minmax(64px,1fr) 88px; gap: 8px; padding: 12px 12px 12px 0; }
+    .trade .rail { grid-column: 1; grid-row: 1 / 4; }
+    .trade .asset { grid-column: 2; grid-row: 1; font-size: 14px; }
+    .trade .dir { grid-column: 3; grid-row: 1; font-size: 10px; padding: 4px 2px; }
+    .trade .trader-tag { grid-column: 4; grid-row: 1; font-size: 10px; max-width: 100%; min-width: 0; }
+    .trade .pnl { grid-column: 5; grid-row: 1 / 3; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+    .trade .when { grid-column: 2 / 5; grid-row: 2; font-size: 12px; line-height: 1.5; }
+    .trade .detail { grid-column: 2 / -1; grid-row: 3; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+    .chart-header { flex-wrap: wrap; padding: 12px; overflow-wrap: anywhere; }
+    .chart-header h2 { font-size: 14px; }
+    .chart-header .meta { font-size: 11px; line-height: 1.5; }
+    .legend { font-size: 10px; line-height: 1.5; }
+  }
+
+  @media (max-width: 700px) {
+    body:not(.has-selected-trade) .mobile-view-nav { display: none; }
+    .sidebar .trader-row { flex-wrap: nowrap; padding: 4px 12px; }
+    .sidebar .trader-row label { width: auto; font-size: 10px; }
+    .sidebar .trader-row select { flex: 1; width: 0; font-size: 14px; }
+    .sidebar .trader-row #trader-balance { font-size: 11px; }
+    .mobile-filter-toggle { display: block; flex-shrink: 0; width: 100%; min-height: 44px; padding: 8px 12px; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: var(--panel); color: var(--ink); font: inherit; }
+    body:not(.filters-open) .sidebar .filters { display: none; }
+    .trade, .trade.has-trader { gap: 4px 8px; padding-top: 7px; padding-bottom: 7px; min-height: 64px; }
+    .trade .dir { padding: 2px; }
+    .trade .when, .trade .detail { font-size: 11px; line-height: 1.3; }
+  }
+.chart-header .replay-decision { margin-left: auto; flex: none; font: inherit; font-size: 10px; letter-spacing: .06em; text-transform: none; color: var(--ink); background: transparent; border: 1px solid var(--line-hard); padding: 2px 8px; cursor: pointer; }
+.chart-header .replay-decision:hover { color: var(--shu); border-color: var(--shu); }
+.chart-header .replay-decision:disabled { color: var(--dim); cursor: progress; }
+.replay-status { padding: 6px 12px; border-bottom: 1px solid var(--line-hard); font-size: 11px; line-height: 1.45; color: var(--dim); }
+.replay-status .bar { height: 3px; background: var(--line); margin: 4px 0; }
+.replay-status .bar > i { display: block; height: 100%; background: var(--shu); width: 0; transition: width .5s linear; }
+.replay-status.ok { color: var(--ink); }
+.replay-status.bad { color: #fff; background: #7a1a14; border-bottom: 2px solid #ff5d52; }
+.replay-status.bad b { color: #fff; }
+.replay-status table { border-collapse: collapse; margin: 4px 0; font-size: 10px; }
+.replay-status td, .replay-status th { padding: 1px 8px 1px 0; text-align: left; font-weight: normal; }
+.replay-status tr.diff td { color: #ffd0cc; font-weight: 700; }
+.replay-status a { color: inherit; }
+.trade .replay-link { color: var(--dim); text-decoration: none; }
+.trade .replay-link:hover { color: var(--shu); }
 </style>
 </head>
 <body>
-<!-- `pane-list` is the phone layout's starting pane; setPane() takes over
-     from here. On a desktop viewport the class matches nothing. -->
-<div class="app pane-list">
+<header class="topbar">
+  <a class="brand" href="/">Trade Viz</a>
+  <nav class="pages" aria-label="Pages">
+    <a href="/durability" data-page="overview" hidden>Overview</a>
+    <a href="/equity" id="equity-link" data-page="equity">Equity</a>
+    <a href="/" data-page="trades" aria-current="page">Trades</a>
+  </nav>
+  <span id="env-badge" class="env-badge" hidden></span>
+  <div class="source-toggle" role="group" aria-label="Trade source">
+    <button type="button" class="seg active" data-source="live">Live</button>
+    <button type="button" class="seg" data-source="backtest">Backtest</button>
+  </div>
+</header>
+<nav class="mobile-view-nav" aria-label="Trade view">
+  <button type="button" id="mobile-trades" aria-pressed="true">Trades</button>
+  <button type="button" id="mobile-details" aria-pressed="false" disabled>Trade details</button>
+</nav>
+<div class="app" data-runs-host>
   <aside class="sidebar">
-    <div class="hdr">
-      <div class="title">
-        <h1><span id="page-title">Trade Viz</span><span class="cjk">取引記録</span></h1>
-        <div id="bt-axes-label" class="bt-axes-label"></div>
-      </div>
-      <nav>
-        <a href="/equity" id="equity-link">Equity</a>
-        <button id="refresh-btn">Refresh</button>
-      </nav>
-    </div>
-    <!-- Run picker: options come from the injected registry (TRADERS),
-         nothing hardcoded. -->
+    <!-- The sidebar reads the same in both sources: a setup block (which
+         account, or which backtest), then the trades it produced. -->
+    <!-- Account picker: options come from the injected registry (TRADERS),
+         nothing hardcoded, grouped by what is at stake (real money / demo /
+         paper). Hidden in backtest mode (backtests aren't per-account). -->
     <div class="trader-row" id="trader-row">
-      <label for="trader-select">Run</label>
+      <label for="trader-select">Account</label>
       <select id="trader-select"></select>
+      <span id="trader-balance"></span>
     </div>
     <div id="backtest-config">
-      <!-- On a phone this header doubles as a disclosure for the config grid
-           below it (see syncConfigFold); at desktop widths it is inert and the
-           grid is always open. -->
-      <div class="sect" id="bt-config-sect" role="button" aria-expanded="true"
-           aria-controls="backtest-controls">
-        <span class="cjk">設定</span> backtest config
-      </div>
       <div class="grid hidden" id="backtest-controls">
-        <label for="bt-from">From</label>
-        <input type="date" id="bt-from">
-        <label for="bt-to">To</label>
-        <input type="date" id="bt-to">
-        <label>Range</label>
-        <label class="switch full" title="Run each asset over its whole file (union of all assets' history) instead of the all-assets-present window.">
+        <label for="bt-strategy">Strategy</label>
+        <select id="bt-strategy"></select>
+
+        <label for="bt-dataset" title="Which candles the strategy runs on.">Dataset</label>
+        <select id="bt-dataset" title="Which candles the strategy runs on."></select>
+        <label class="check sub hidden" id="bt-unlock-wrap" title="The selected strategy pins the dataset axis. Tick to choose any dataset anyway — the run is then a deliberate mix, not the preset's published pairing, and the result is badged as such.">
+          <input type="checkbox" id="bt-dataset-unlock">
+          <span class="name">Unlock dataset</span>
+          <span class="why" id="bt-unlock-why"></span>
+        </label>
+
+        <label for="bt-fill" title="How the backtest fills entries, stops and targets.">Fill lens</label>
+        <select id="bt-fill"></select>
+        <div class="hint clamp sub" id="bt-caption" title="Click to show all of it"></div>
+
+        <label id="bt-assets-label">Assets</label>
+        <span id="bt-assets" class="assets-val" title="Assets the run trades. Click one to switch it off for the next run."></span>
+
+        <label id="bt-parts-label" style="display:none;">Range</label>
+        <div class="parts" id="bt-parts" style="display:none;"></div>
+
+        <label for="bt-from">Dates</label>
+        <div class="dates">
+          <input type="date" id="bt-from" aria-label="From">
+          <span>to</span>
+          <input type="date" id="bt-to" aria-label="To">
+        </div>
+        <label class="check sub" id="bt-maxhist-wrap" title="Run each asset over its whole file (union of all assets' history) instead of the all-assets-present window.">
           <input type="checkbox" id="bt-maxhist">
-          <span class="box">Max history</span>
+          <span class="name">Max history</span>
           <span class="why" id="bt-why">common window · all assets present</span>
         </label>
 
-        <label for="bt-strategy">Strategy</label>
-        <select id="bt-strategy"></select>
-        <label for="bt-fill" title="How the backtest simulates entry fills (fill lens). market_hybrid = the live-faithful default; other presets model a pessimistic bound or walk raw trade prints for exact intrabar fills (slower, and only meaningful on a dataset with tick files).">Fill lens</label>
-        <select id="bt-fill" title="How the backtest simulates entry fills (fill lens). market_hybrid = the live-faithful default; other presets model a pessimistic bound or walk raw trade prints for exact intrabar fills (slower, and only meaningful on a dataset with tick files)."></select>
-
-        <label for="bt-dataset" title="Which candle files the strategy runs on. A dataset declares only data sources: a source-free one means each asset loads its own parquet, and one with [[source]] tables redirects assets to other file stems.">Dataset</label>
-        <select id="bt-dataset" title="Which candle files the strategy runs on. A dataset declares only data sources: a source-free one means each asset loads its own parquet, and one with [[source]] tables redirects assets to other file stems."></select>
-        <label class="switch full hidden" id="bt-unlock-wrap" title="The selected strategy pins the dataset axis. Tick to choose any dataset anyway — the run is then a deliberate mix, not the preset's published pairing, and the result is badged as such.">
-          <input type="checkbox" id="bt-dataset-unlock">
-          <span class="box">Unlock dataset</span>
-          <span class="why" id="bt-unlock-why"></span>
+        <label for="bt-trace" id="bt-trace-label">Trace</label>
+        <label class="check" id="bt-trace-wrap" title="Write the engine's decision trace for the whole run, warmup included, so every bar behind the engine's state is on /replay (about 2 MB per asset per day). Runs of up to 31 days.">
+          <input type="checkbox" id="bt-trace">
+          <span class="name">Record decisions</span>
+          <span class="why">whole run incl. warmup · ≤ 31 days</span>
         </label>
-        <label>Assets</label>
-        <span id="bt-assets" class="assets-val" title="Assets traded by the selected strategy (defined in its config)."></span>
       </div>
       <div class="runrow hidden" id="bt-runrow">
-        <button id="bt-run-btn" class="run">▶ Run backtest</button>
+        <button id="bt-run-btn" class="run">Run backtest</button>
         <span class="runmeta"><span id="bt-status"></span></span>
       </div>
-      <div class="warnline" id="bt-freshness" style="display:none;"></div>
-      <div class="warnline" id="bt-override" style="display:none;"></div>
-      <div class="captionline" id="bt-caption"></div>
+      <div class="meta" id="bt-account" style="display:none;"></div>
+      <div class="meta" id="bt-durability" style="display:none;"></div>
       <div class="bt-progress" id="bt-progress">
         <div class="track"><div class="fill" id="bt-progress-fill"></div></div>
         <span class="pct" id="bt-progress-pct"></span>
       </div>
+      <div id="bt-axes-label" class="bt-axes-label"></div>
+      <div class="warnline" id="bt-freshness" style="display:none;"></div>
+      <div class="warnline" id="bt-override" style="display:none;"></div>
     </div>
-    <div class="sect"><span class="cjk">取引</span> <span id="summary">trades</span></div>
-    <div class="filters">
+    <div class="sect has-action">
+      <span id="summary">trades</span>
+      <button type="button" class="iconbtn" id="refresh-btn" title="Reload the trade list" aria-label="Reload the trade list">↻</button>
+    </div>
+    <button type="button" class="mobile-filter-toggle" id="mobile-filters" aria-expanded="false" aria-controls="trade-filters">Filters ▾</button>
+    <div class="filters" id="trade-filters">
       <select id="asset-filter"><option value="">All assets</option></select>
       <select id="outcome-filter">
         <option value="">All outcomes</option>
+        <option value="skipped">Skipped (no trade)</option>
         <option value="win">Win</option>
         <option value="loss">Loss</option>
         <option value="scratch">Scratch</option>
+      </select>
+      <select id="status-filter" style="display:none" title="Open lots have no exit yet; skipped messages are neither">
+        <option value="">Open + closed</option>
+        <option value="open">Open only</option>
+        <option value="closed">Closed only</option>
       </select>
       <select id="direction-filter">
         <option value="">Both directions</option>
@@ -267,62 +247,104 @@
         <option value="short">Short only</option>
       </select>
     </div>
+    <button type="button" class="only" id="only" title="Show every trade of the run" hidden></button>
     <div class="trade-list" id="trade-list"></div>
   </aside>
   <section class="chart-area">
     <div class="chart-header" id="chart-header">
       <h2 id="chart-title">Select a trade</h2>
-      <span class="cjk">図</span>
       <div class="meta" id="chart-meta"></div>
+      <button id="replay-decision" class="replay-decision" hidden title="Re-run this backtest with the trade's asset traced, check the traced trade is identical, and open /replay at its decision">replay decision ▸</button>
     </div>
+    <div id="replay-status" class="replay-status" hidden></div>
     <div id="chart"><div class="empty">Click a trade in the sidebar to render it on candles.</div></div>
     <div class="legend">
       <span><span class="swatch" style="background: #58a6ff"></span> Entry</span>
       <span><span class="swatch" style="background: var(--ink)"></span> Exit</span>
       <span><span class="swatch" style="background: var(--loss)"></span> Stop (jsonl)</span>
       <span><span class="swatch" style="background: var(--win)"></span> Target (jsonl)</span>
-      <span class="legend-verbose">▲ Long entry · ▼ Short entry · ● Exit · small dot = exact fill (bar × price)</span>
+      <span>▲ Long entry · ▼ Short entry · ● Exit · small dot = exact fill (bar × price)</span>
     </div>
   </section>
 </div>
-<!-- Phone-only pane switcher. The desktop layout shows the trade list and the
-     chart side by side; 390px has room for exactly one, so below the
-     breakpoint they become two panes and this bar picks between them. Hidden
-     (display:none) at every wider width, so the desktop DOM is unchanged. -->
-<nav class="mobile-tabs" id="mobile-tabs" aria-label="View">
-  <button type="button" data-pane="list" aria-selected="true">取引 Trades</button>
-  <button type="button" data-pane="chart" aria-selected="false" id="mt-chart">図 Chart</button>
-</nav>
+<!--__PAGE_SCRIPTS__-->
 <script>
-// The registry (server-side single source of truth) injected inline at serve
-// time by _index — NO trader name is hardcoded in this page. Shape:
-//   [{key, label, kind, configured, default}, ...] in pill/registry order.
+// The live accounts, injected by the server (VizServer._accounts); none = this
+// viz has backtests only, and nothing below offers a Live side.
+//   [{key, label, kind, configured, default, archived, env, ...}] in picker order
+const UI_REVISION = /*__UI_REVISION__*/"local";
 const TRADERS = (/*__TRADERS__*/[]).traders || [];
+// The presets a browser with no stored choice starts from (settings.py).
+const DEFAULTS = /*__DEFAULTS__*/{};
+const HAS_LIVE = TRADERS.length > 0;
 const DEFAULT_TRADER = (TRADERS.find(t => t.default) || TRADERS[0] || {}).key;
-// Which trader this page renders: the URL path segment ("/<key>") matched
-// against the injected list; anything unknown (incl. "/") falls back to the
-// registry default. No name literals — the mapping comes entirely from TRADERS.
+// The account this page shows: ?trader=, else the path ("/<key>"), by key or
+// alias; anything unknown (incl. "/") is the default account.
 const _SEG = location.pathname.replace(/^\/+|\/+$/g, "").split("/")[0];
-const _SPEC = TRADERS.find(t => t.key === _SEG) || TRADERS.find(t => t.default) || {};
-const TRADER = _SPEC.key || DEFAULT_TRADER;
-// Fallback label from the injected registry entry.
+const _TOKEN = new URLSearchParams(location.search).get("trader") || _SEG;
+const _SPEC = TRADERS.find(t => t.key === _TOKEN || (t.aliases || []).includes(_TOKEN)) || TRADERS.find(t => t.default) || {};
+const TRADER = _SPEC.key || DEFAULT_TRADER || "";
+// How an account's kind changes this page. A script from page_scripts registers
+// window.VizKinds[kind]; a kind that sets nothing gets the plain page (rows of
+// round trips, candles on click). Every hook is optional:
+//   chartless      no candles and no engine backtests for this kind
+//   bodyClass      class on <body>
+//   init()         after the page is set up      refresh()  true = handled it
+//   note(account)  why it is unavailable, in the picker
+//   summary(rows)  true = drew #summary          empty()    text for no rows
+//   row(t, i, sel), group(rows, html), held(t)   the list
+//   facets         {outcome-filter value: test}  loaded()   rows have changed
+//   detail(t)      the panel of a clicked trade  detailBelow  scroll to it on a phone
+//   errorHint      what to check when loading failed
+//   backtest       for an account with `bot`: backtests of its own, in place of
+//                  the engine's {init, run, uid, wanted, loaded, status}
+const kindOf = account => (window.VizKinds || {})[account.kind] || {};
+const KIND = kindOf(_SPEC);
+if (KIND.bodyClass) document.body.classList.add(KIND.bodyClass);
+const IS_CHARTLESS = !!KIND.chartless;
+const OWN_BT = (_SPEC.bot && KIND.backtest) || null;
+const HAS_BACKTEST = !IS_CHARTLESS || !!OWN_BT;
+// What is at stake on this account, from the registry: "live" = real money,
+// "demo" = broker demo, "paper" = our own paper ledger. Undeclared = no badge
+// and no claim. Nothing below may assume what it is.
+const ENV_NAMES = {live: "LIVE · real money", demo: "DEMO", paper: "PAPER"};
+const ENV_GROUPS = {live: "Real money", demo: "Demo", paper: "Paper"};
+const TRADER_ENV = ENV_NAMES[_SPEC.env] ? _SPEC.env : null;
+if (TRADER_ENV) document.body.classList.add(`env-${TRADER_ENV}`);
+// Fallback label from the injected registry entry; the server also returns
+// `trader_label` on /api/trades, which we prefer once it responds.
 const TRADER_LABEL = _SPEC.label || TRADER;
 // The equity page is trader-scoped too — without the param it falls back to
 // the registry default and would silently chart the wrong account's curve.
 document.getElementById("equity-link").href =
-  "/equity?trader=" + encodeURIComponent(TRADER);
+  "/equity" + (TRADER ? "?trader=" + encodeURIComponent(TRADER) : "");
+// Carry the backtest setup across the round trip. Both hops are full page
+// loads, and the Equity link used to take only ?trader= — so coming back was a
+// load with no ?bt= and the whole setup had to be rebuilt from localStorage.
+// Stamped at click time (not at load) so it names the axes as they stand now;
+// equity.html echoes it back on its Trades link.
+document.getElementById("equity-link").addEventListener("click", function () {
+  if (useRuns()) return;  // runs.js keeps the tabs on the picked run
+  const parts = TRADER ? ["trader=" + encodeURIComponent(TRADER)] : [];
+  if (!IS_CHARTLESS && source === "backtest") {
+    parts.push("bt=" + encodeURIComponent(currentSpecUid()));
+  }
+  this.href = "/equity?" + parts.join("&");
+});
 
 let allTrades = [];
-// Last /api/trades error. Shown as a banner on the empty list so a load
-// failure isn't mistaken for "no trades yet" — the two look identical.
+// Whether the page shows one of the backtest runs in the shared list (runs.js).
+// A copy bot's backtests are its own and stay out of it.
+function useRuns() { return !IS_CHARTLESS && source === "backtest"; }
+// Last /api/trades ingest_error (e.g. missing credentials). Shown as a
+// banner on the empty list so an auth/fetch failure isn't mistaken for "no
+// trades yet" — the two are indistinguishable to the eye otherwise.
 let lastIngestError = null;
-// HTML-escape for interpolating server text (error strings, a backtest's
-// stderr tail, trader names) into innerHTML. Module-level: the trade list, the
-// detail panel and the run row all share it. Quotes are in the set because
-// some of that text lands in an attribute (`title="…"`), where escaping only
-// the angle brackets still lets a quote break out.
-const esc = s => String(s ?? "—").replace(/[&<>"']/g, c =>
-  ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+let instanceStatus = null;
+// HTML-escape for interpolating server text (error strings, trader names) into
+// innerHTML. Module-level so both the trade list and the detail panel share it.
+const esc = s => String(s ?? "—").replace(/[&<>]/g, c =>
+  ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c]));
 // ─── Shareable-URL state ──────────────────────────────────────────────────────
 // The full backtest spec rides in the URL as ?bt=<uid> — the run's canonical
 // UID (strategy×fill×dataset@from..to, .toml stripped; the same token the
@@ -333,29 +355,51 @@ const esc = s => String(s ?? "—").replace(/[&<>"']/g, c =>
 // controls but deliberately does NOT auto-run: results are a server-wide
 // sidecar shared by every viewer, and a stray link open must not clobber them.
 const URL_QS = new URLSearchParams(location.search);
+// ?only= (with ?parts=): the trades behind one Overview number. Dropped on ✕ or a new run.
+const only = {want: URL_QS.get("only"), parts: URL_QS.get("parts") || "", got: null};
+function showAllTrades() { only.want = only.got = null; syncUrl(); applyFilters(); }
 
-// Parse a ?bt= value back into axes + dates. Accepts exactly the UID grammar
-// (× separators, optional @from..to, `?` or empty = unspecified axis). A
-// malformed value returns null and simply doesn't move any control.
+// Parse a ?bt= value back into axes + dates. A shared link must pin the run:
+// all three axes (strategy×fill×dataset) are required and none may be `?`.
+// The @from..to clause stays optional (either bound may be `?`) because the
+// uid grammar treats the window that way and an axes-only link is compared
+// axes-only against the loaded result; a bound the link leaves open is taken
+// from the local data range and the status line says so. Returns null for no
+// value, {error} for a value that fails the grammar (fewer or more than three
+// axes, a `?` axis, a bad date clause), else {strategy, fill, dataset, assets,
+// from, to}. `assets` is the dataset token's `[A,B]` suffix: the assets a run
+// kept when some were switched off, absent when it ran them all. Nothing is seeded from an
+// erroring link: filling a missing axis from the browser's own state would run a
+// setup the link never named.
 function parseBtSpec(raw) {
   if (!raw) return null;
+  const bad = reason => ({ error: reason });
   let axesPart = raw, from = null, to = null;
   const at = raw.indexOf("@");
   if (at >= 0) {
     axesPart = raw.slice(0, at);
     const m = raw.slice(at + 1).match(/^(\d{4}-\d{2}-\d{2}|\?)?\.\.(\d{4}-\d{2}-\d{2}|\?)?$/);
-    if (!m) return null;
+    if (!m) return bad(`bad date clause "@${raw.slice(at + 1)}" (want @from..to)`);
     from = m[1] && m[1] !== "?" ? m[1] : null;
     to = m[2] && m[2] !== "?" ? m[2] : null;
   }
-  const parts = axesPart.split("×");
-  if (parts.length !== 3) return null;
-  const ax = parts.map(p => {
-    p = p.trim();
-    if (!p || p === "?") return null;
-    return p.endsWith(".toml") ? p : p + ".toml";
-  });
-  return { strategy: ax[0], fill: ax[1], dataset: ax[2], from, to };
+  const parts = axesPart.split("×").map(p => p.trim());
+  if (parts.length !== 3) {
+    return bad(`${parts.length} of 3 axes given (want strategy×fill×dataset)`);
+  }
+  let assets = null;
+  const sub = parts[2].match(/^(.*?)\[([^\]]*)\]$/);
+  if (sub) {
+    parts[2] = sub[1].trim();
+    assets = sub[2].split(",").map(a => a.trim()).filter(Boolean);
+    if (!assets.length) return bad("empty asset list");
+  }
+  const missing = ["strategy", "fill", "dataset"].filter((n, i) => !parts[i] || parts[i] === "?");
+  if (missing.length) return bad(`unspecified ${missing.join(", ")} axis`);
+  const ax = parts.map(p => p.endsWith(".toml") ? p : p + ".toml");
+  const spec = { strategy: ax[0], fill: ax[1], dataset: ax[2], from, to };
+  if (assets) spec.assets = assets;
+  return spec;
 }
 
 // The UID a parsed spec asks for — for comparing against the loaded run's uid.
@@ -363,78 +407,199 @@ function parseBtSpec(raw) {
 function specUidOf(s) {
   const strip = v => (v || "?").replace(/\.toml$/, "");
   let uid = `${strip(s.strategy)}×${strip(s.fill)}×${strip(s.dataset)}`;
+  if (s.assets && s.assets.length) uid += `[${s.assets.join(",")}]`;
   if (s.from || s.to) uid += `@${s.from || "?"}..${s.to || "?"}`;
   return uid;
 }
 
-const urlSpec = parseBtSpec(URL_QS.get("bt"));
+const urlBtRaw = HAS_BACKTEST ? URL_QS.get("bt") : null;
+const urlParsed = urlBtRaw ? parseBtSpec(urlBtRaw) : null;
+const urlSpec = urlParsed && !urlParsed.error ? urlParsed : null;
+// A ?bt= value that fails the grammar seeds NOTHING: it is reported in the
+// backtest status line (noteLink) and stays in the address bar until the user
+// edits the setup, so a bad link is never quietly rewritten into whatever the
+// browser last ran.
+const urlSpecError = urlParsed && urlParsed.error ? urlParsed.error : null;
+let urlBtConsumed = false;
+// Link notices for the status line: a rejected link, an axis the picker could
+// not honor, a window bound the link left open, a loaded result that is not
+// the link's run. Re-rendered after every status refresh (updateBacktestStatus
+// resets the line); cleared when the user edits the setup or runs.
+let btLinkNotices = [];
+function renderLinkNotices() {
+  const el = document.getElementById("bt-status");
+  if (!el) return;
+  el.querySelectorAll(".bt-link-note").forEach(x => x.remove());
+  for (const n of btLinkNotices) {
+    const span = document.createElement("span");
+    span.className = "stale bt-link-note";
+    span.textContent = " · " + n;
+    el.appendChild(span);
+  }
+}
+function noteLink(msg) { btLinkNotices.push(msg); renderLinkNotices(); }
+if (urlSpecError) {
+  noteLink(`?bt= link rejected — ${urlSpecError}: "${urlBtRaw}"`);
+} else if (urlSpec && (!urlSpec.from || !urlSpec.to)) {
+  const open = [!urlSpec.from && "from", !urlSpec.to && "to"].filter(Boolean).join(" and ");
+  noteLink(`link leaves the ${open} date open — taken from the local data range`);
+}
 // URL-provided dates override the auto-filled range until the user touches a
 // range control (dataset/max-history/manual edit); see applyDateRange.
 let urlDates = urlSpec && (urlSpec.from || urlSpec.to)
   ? { from: urlSpec.from, to: urlSpec.to } : null;
+// The user is editing the setup (or running it): the link's dates stop
+// pinning, a rejected link stops being preserved in the address bar, and the
+// link notices clear — the address bar now describes the controls.
+function editingSetup() {
+  urlDates = null;
+  urlBtConsumed = true;
+  btLinkNotices = [];
+  renderLinkNotices();
+}
 // One-shot: the first trade load compares the loaded sidecar against the
 // URL's requested spec and flags a mismatch (see loadTrades).
 let urlSpecPending = !!urlSpec;
 
-// Every page here charts a backtest run; the constant stays so the per-source
-// branches below keep reading the same way.
-const source = "backtest";
+// Some account kinds are live-only: no backtest source for those fronts.
+// A ?bt= link means backtest; a ?trade= link without one means live — either
+// way the URL's intent beats the sticky localStorage preference.
+let source = !HAS_LIVE ? "backtest" : !HAS_BACKTEST ? "live"
+  : urlBtRaw || URL_QS.get("run") ? "backtest"
+  : URL_QS.get("trade") ? "live"
+  : (localStorage.getItem("viz.source") || "live");  // "live" | "backtest"
 // Backtest = strategy (algorithm + assets) × dataset (data sources). The
-// dataset picks which candles feed the run: a source-free one means each
-// asset loads its own data/{asset}_1m.parquet, and one with [[source]] tables
-// redirects assets to other file stems. All declared in config/datasets/.
-// Persisted locally; sent to the backtest request. A ?bt= deep link outranks
-// the stored preference on every axis it specifies.
+// dataset picks which candles feed the run: each asset's own
+// data/{asset}_1m.parquet, or the files its preset in datasets/ names. Persisted locally; sent to the backtest request.
+// A ?bt= deep link outranks the stored preference on every axis it specifies.
 let selectedDataset = (urlSpec && urlSpec.dataset)
-  || localStorage.getItem("viz.dataset") || "local.toml";
+  || localStorage.getItem("viz.dataset") || DEFAULTS.dataset;
 // Strategy (algorithm) and fill lens (how entry fills are simulated) are the
 // other two orthogonal axes. Persisted locally; sent to the backtest request.
 let selectedStrategy = (urlSpec && urlSpec.strategy)
-  || localStorage.getItem("viz.strategy") || "example.toml";
-let selectedFill = (urlSpec && urlSpec.fill)
-  || localStorage.getItem("viz.fill") || "market_hybrid.toml";
+  || localStorage.getItem("viz.strategy") || DEFAULTS.strategy;
+// The fill lens follows a fixed fallback order: an explicit choice (a ?bt=
+// deep link, or the user's own pick in the dropdown) > the strategy preset's
+// pinned lens (`[viz] fill`: a lens other than the one a preset was graded
+// with misprices its stops) > the global default. The user's pick is remembered
+// together with the pin it was made under, so it keeps applying across presets
+// that share that lens family and yields to the
+// pin when the user moves to a preset with a different canonical lens.
+// `fillMode` names the rung in force, for the caption.
+// Resolved in initSources once the preset list (with its pins) has loaded.
+let selectedFill = DEFAULTS.fill;
+let fillMode = "default";  // "link" | "user" | "pin" | "default" | "result"
+// A stored pick predating viz.fill_pin (the page used to store every load)
+// reads as a pick made under no pin: it still applies to unpinned presets
+// and yields to any pinned one — the migration the pins exist for.
+function storedFillPick() {
+  const fill = localStorage.getItem("viz.fill");
+  if (!fill) return null;
+  return { fill, pin: localStorage.getItem("viz.fill_pin") || null };
+}
+function rememberFillPick(fill, pin) {
+  localStorage.setItem("viz.fill", fill);
+  if (pin) localStorage.setItem("viz.fill_pin", pin);
+  else localStorage.removeItem("viz.fill_pin");
+}
+// The fallback order itself — pure so tests/test_trade_viz_dashboard_js.py can
+// lift and pin it. `stored` = {fill, pin} (the pin the pick was made under).
+function resolveFill(urlFill, stored, pin, def) {
+  if (urlFill) return { fill: urlFill, mode: "link" };
+  if (stored && stored.fill && (stored.pin || null) === (pin || null)) {
+    return { fill: stored.fill, mode: "user" };
+  }
+  if (pin) return { fill: pin, mode: "pin" };
+  return { fill: def, mode: "default" };
+}
+function strategyFillPin(strategy) {
+  const c = stratConstraints[strategy];
+  return (c && c.fill) || null;
+}
+// The preset's default date range (`[viz] from/to`, its reference
+// window) or null. Seeds the date inputs
+// (applyDateRange) — datasets are named by their data and carry no window.
+function strategyWindow(strategy) {
+  const c = stratConstraints[strategy];
+  // The split's design range is only a default: "Max history" means all of it.
+  if (c && c.window_design && maxHistOn()) return null;
+  return (c && c.window) || null;
+}
 // Descriptions of the fill presets, keyed by filename, for the caption line.
 let fillDescs = {};
-// Names of tick-resolution fill presets, and the dataset they require. A tick
-// lens reads a trade-print archive keyed off the dataset's own source stems,
-// so it only has data under a dataset whose stems have matching tick files;
-// selecting a tick lens pins the dataset to the one the server names. Null
-// until /api/sources reports one, in which case the pin is simply not applied.
+// Names of tick-resolution fill presets, and the dataset they require. The tick
+// lens only has data under this dataset (its tick archive is keyed off the
+// dataset's source stems), so selecting a tick lens pins the dataset to it.
 let tickFills = new Set();
-let tickDataset = null;
+let tickDataset = DEFAULTS.tick_dataset;
 // Per-strategy dataset-axis constraints from /api/sources, keyed by filename:
-// {requires_dataset: [...], own_sources: bool}. A constrained strategy pins the
-// dataset picker (same mechanism as the tick lens above) so a pairing whose
-// sources would be silently discarded can't be built by accident. The "Unlock
-// dataset" toggle overrides the pin deliberately; the server enforces the same
-// rule and needs allow_dataset_override to accept the run.
+// {requires_dataset: [...], own_sources: bool, fill: pinned lens | null}. A
+// constrained strategy pins the dataset picker (same mechanism as the tick
+// lens above) so a pairing whose sources would be silently discarded can't be
+// built by accident. The "Unlock dataset" toggle overrides the pin
+// deliberately; the server enforces the same rule and needs
+// allow_dataset_override to accept the run. `fill` is the preset's canonical
+// lens, applied by resolveFill when nothing explicit names one.
 let stratConstraints = {};
-// Datasets declaring no [[source]] (live, transplant): the only safe partners
+// Datasets declaring no [[source]]: the only safe partners
 // for a strategy that carries its own sources.
-let sourcelessDatasets = [];
+let sourcelessDatasets = [DEFAULTS.dataset];
+// Datasets that bring their own instruments (`assets = [...]`): the run trades those with the strategy's rules, so they are
+// also valid partners for an own-sources strategy, and the Assets line shows
+// the dataset's list instead of the strategy's.
+let assetDatasets = [];
+let datasetAssets = {};
+let strategyAssets = [];
+// {dataset: [assets]} the selected strategy trades on each dataset, resolved
+// by the server the way the run resolves them (dropped and swapped-in assets
+// included).
+let runAssets = {};
+// Assets switched off for the next run (the Assets chips). Cleared when the
+// run's asset list changes; a ?bt= link's `[A,B]` subset seeds it once that
+// list has loaded.
+let disabledAssets = new Set();
+let urlAssets = urlSpec && urlSpec.assets ? urlSpec.assets : null;
+let shownAssetsKey = "";
+function runAssetList() { return runAssets[selectedDataset] || datasetAssets[selectedDataset] || strategyAssets; }
+// The assets the next run keeps, or null when none is switched off.
+function enabledAssets() {
+  const all = runAssetList();
+  const on = all.filter(a => !disabledAssets.has(a));
+  return on.length < all.length ? on : null;
+}
 // File stems of the CURRENT strategy's own [[source]] tables (e.g.
 // ["CL","ES","NQ","SI"]), from /api/sources?strategy=. Used to relabel the
-// pinned dataset option: for an own-sources preset, a source-free dataset
-// pick doesn't load that dataset's feed at all — it runs the strategy's own
-// source parquets — so the option text must say so. Display only; option
-// VALUES never change.
+// pinned dataset option: an own-sources preset runs its own source
+// parquets whichever source-free dataset is picked, so the option text must say so. Display only; option VALUES never change.
 let ownSourceStems = [];
-// A short label for those stems, preferred over the raw stem join as the
-// pinned dataset label; the server stamps the same token into the run's UID.
+// Registry short name for those stems (config/datasets/_labels.toml), e.g.
+// "full_contracts" — preferred over the raw stem join as the pinned dataset
+// label; the server stamps the same token into the run's UID. Null = no entry.
 let ownDatasetLabel = null;
 let selectedKey = null;  // `${entry_epoch}-${asset}`
 // What names the selected trade in the URL: the engine's opportunity_id when
-// the row carries one (stable and quotable), else
+// the row carries one (stable, quotable — e.g. v2_xyz:SILVER_002b5d), else
 // the row key. Written by selectTrade, cleared on source switch.
 let selectedTradeParam = null;
 
 // The UID the current CONTROLS describe (the axes label chip shows the loaded
 // RESULT's uid instead — the two differ until Run).
 function currentSpecUid() {
+  if (OWN_BT) return OWN_BT.uid();
   const strip = v => (v || "?").replace(/\.toml$/, "");
-  const from = document.getElementById("bt-from").value;
-  const to = document.getElementById("bt-to").value;
+  // The date inputs are filled by applyDateRange(), which waits on the async
+  // /api/backtest/range fetch. initSources() calls syncUrl() synchronously
+  // before that lands, so on a fresh load the inputs are still empty and the
+  // uid would drop its @from..to — the address bar visibly loses the dates for
+  // a second or two until the fetch resolves and re-syncs. While a link's
+  // dates are still pending, fall back to them so the URL never goes backwards.
+  const from = document.getElementById("bt-from").value || (urlDates && urlDates.from) || "";
+  const to = document.getElementById("bt-to").value || (urlDates && urlDates.to) || "";
   let uid = `${strip(selectedStrategy)}×${strip(selectedFill)}×${strip(selectedDataset)}`;
+  // Before the asset list has loaded, a link's subset stands in for it (same
+  // reason as the dates above).
+  const kept = enabledAssets() || urlAssets;
+  if (kept) uid += `[${kept.join(",")}]`;
   if (from || to) uid += `@${from || "?"}..${to || "?"}`;
   return uid;
 }
@@ -444,8 +609,21 @@ function currentSpecUid() {
 // readable than %-escapes); URLSearchParams on the way back in accepts either
 // form. Also drops any legacy #pos= hash — ?trade= supersedes it.
 function syncUrl() {
-  const parts = [];
-  if (source === "backtest") parts.push("bt=" + currentSpecUid());
+  const parts = TRADER ? ["trader=" + encodeURIComponent(TRADER)] : [];
+  if (HAS_BACKTEST && source === "backtest") {
+    if (useRuns() && VizRuns.id !== "current") {
+      if (VizRuns.id) parts.push("run=" + VizRuns.id);
+      if (VizRuns.projectParam) parts.push("project=" + encodeURIComponent(VizRuns.projectParam));
+      if (only.want) parts.push("only=" + encodeURIComponent(only.want));
+      if (only.want && only.parts) parts.push("parts=" + encodeURIComponent(only.parts));
+    } else {
+      // A rejected link is kept verbatim until the user edits the setup; the
+      // controls' uid always names all three resolved axes (pin-resolved lens
+      // and dataset included), so a copied link satisfies parseBtSpec.
+      const bt = urlSpecError && !urlBtConsumed ? urlBtRaw : currentSpecUid();
+      if (bt) parts.push("bt=" + bt);
+    }
+  }
   // Until the deep-linked trade is resolved (or the user acts), keep the
   // incoming ?trade= in place — an early date-range sync must not strip it.
   const tradeVal = selectedTradeParam
@@ -461,6 +639,8 @@ let urlTradeConsumed = false;
 let chart = null;
 let candleSeries = null;
 let priceLines = [];
+// The selected trade's entry, stop, target and saved steps (steps.js).
+let tradeOverlay = null;
 let overlaySeries = [];  // one-point dot series pinned at exact fill (time, price)
 // Lazy candle-loading state: which series is loaded, its current time bounds,
 // and a guard so we only run one extend fetch at a time per direction.
@@ -480,34 +660,24 @@ function fmtAgo(epoch) {
   return `${Math.floor(sec / 86400)}d ago`;
 }
 
-// Elapsed/remaining as a short human span. Fed server-side seconds, never a
-// difference of two clocks: a phone whose time is minutes off the server's
-// would otherwise render a run as having started in the future.
-function fmtDur(seconds) {
-  const sec = Math.max(0, Math.round(seconds));
-  if (sec < 60) return `${sec}s`;
-  if (sec < 3600) return `${Math.floor(sec / 60)}m`;
-  return `${Math.floor(sec / 3600)}h${Math.floor((sec % 3600) / 60)}m`;
-}
-
 function fmtR(r) {
   if (r == null) return "—";
   const sign = r >= 0 ? "+" : "−";
   return `${sign}${Math.abs(r).toFixed(2)}R`;
 }
 function fmtPnl(t) {
-  // A backtest trade carries r_pnl (R-multiples); a row from an execution
-  // record carries closed_pnl in currency, gross of fees — show it NET
-  // (gross − fee) to match the summary headline and the equity curve.
+  // Backtest trades carry r_pnl (R-multiples); live trades carry closed_pnl (USD).
+  // closed_pnl is gross of fees; show NET (gross − fee) to match the summary
+  // headline and the equity curve. A null fee leaves it unchanged.
   if (source === "backtest") return fmtR(t.r_pnl);
   if (t.closed_pnl == null) return fmtDollar(null);
   return fmtDollar(t.closed_pnl - (t.fee || 0));
 }
 
-// Every wall-clock on the page renders in America/Chicago (CST/CDT,
-// DST-aware) rather than UTC, so the text panels agree with the chart axis.
-// The tz abbreviation is derived per timestamp, reading CDT in summer and CST
-// in winter automatically. Change CENTRAL_TZ to move the whole page.
+// The traders, their charts, and the CME session all run on Central time, so
+// render every wall-clock in America/Chicago (CST/CDT, DST-aware) rather than
+// UTC. The tz abbreviation is derived per-timestamp so it reads CDT in summer
+// and CST in winter automatically.
 const CENTRAL_TZ = "America/Chicago";
 function tzAbbr(d) {
   const p = new Intl.DateTimeFormat("en-US", { timeZone: CENTRAL_TZ, timeZoneName: "short" })
@@ -521,25 +691,16 @@ function fmtWhen(iso) {
   const time = d.toLocaleTimeString("en-GB", { timeZone: CENTRAL_TZ, hour: "2-digit", minute: "2-digit", hour12: false });
   return `${date} ${time} ${tzAbbr(d)}`;
 }
-// Time-of-day for the story rows. Everything there carries an epoch, so format
-// from that rather than from any pre-baked wall-clock string — the server's
-// `utc` field is a UTC hh:mm:ss join key, not something to render.
-function fmtHms(epoch) {
-  if (epoch == null) return "—";
-  return new Date(epoch * 1000).toLocaleTimeString("en-GB", { timeZone: CENTRAL_TZ, hour12: false });
-}
-// Story timestamps on the options page span days-to-weeks, so time-of-day
-// alone is ambiguous — prefix the date (month-day, Central) always.
-function fmtDayHms(epoch) {
-  if (epoch == null) return "—";
-  const d = new Date(epoch * 1000);
-  const md = d.toLocaleDateString("en-CA", { timeZone: CENTRAL_TZ }).slice(5);
-  return `${md} ${fmtHms(epoch)}`;
-}
-function fmtPct(x) {
-  if (x == null) return "—";
-  const sign = x >= 0 ? "+" : "−";
-  return `${sign}${Math.abs(x * 100).toFixed(0)}%`;
+// Who ran this trade: the log-proven author when the journal join
+// landed, else the server's best-effort inference — shown with a "≈" and the
+// reasoning on hover so a guess never passes for evidence. null = nobody knows.
+function traderOf(t) {
+  if (t.trader) return { name: t.trader, inferred: false, note: "" };
+  if (t.trader_inferred) return {
+    name: t.trader_inferred, inferred: true,
+    note: t.trader_inferred_note || "inferred from the manage log",
+  };
+  return null;
 }
 function fmtPrice(p) {
   if (p == null) return "—";
@@ -555,7 +716,7 @@ function fmtDollar(n) {
 // Options rows key on the ledger position id — several positions can share an
 // entry epoch AND an underlying (one alert opens many), so the epoch-asset key
 // the fill-based rows use would collide.
-function keyOf(t) { return t.position_id ? `pos-${t.position_id}` : `${t.entry_epoch}-${t.asset}`; }
+function keyOf(t) { if (t.record_id) return t.record_id; return t.position_id ? `pos-${t.position_id}` : `${t.entry_epoch}-${t.asset}`; }
 
 // Fraction of the configured risk this trade actually carried:
 // filled size / risk-intended size (risk scales linearly with size, so this
@@ -568,11 +729,11 @@ function riskFraction(t) {
   return frac < 0.995 ? frac : null;
 }
 
-// Write the trades summary as a single section-header line: count, the
-// win/loss/scratch tally, win rate, and total P&L. A row from an execution
-// record reports P&L NET of fees, with gross and fee broken out after it. The
-// P&L value is colored win/loss by sign. #summary sits inside the
-// "取引 TRADES" .sect header.
+// Write the trades summary as a single section-header line reading
+// "TRADES — 38 · 25W 8L 5S · 81% WR · +16.18R". For live trades the headline
+// PnL is NET of fees (gross closedPnl − total fees), with gross + fee broken
+// out after it. The PnL value is colored win/loss by sign. #summary sits
+// inside the trades .sect header.
 // Win/loss/scratch tallies + win rate over the resolved ones — shared by the
 // round-trip and options summaries (both grade closed outcomes the same way).
 function outcomeCounts(trades) {
@@ -585,6 +746,9 @@ function outcomeCounts(trades) {
 }
 
 function renderSummary(trades) {
+  if (KIND.summary && KIND.summary(trades)) return;
+  const skipped = trades.filter(t => t.outcome === "skipped").length;
+  if (skipped) trades = trades.filter(t => t.outcome !== "skipped");
   const { wins, losses, scratches, wr } = outcomeCounts(trades);
   let pnlCell;
   if (source === "backtest") {
@@ -592,8 +756,8 @@ function renderSummary(trades) {
     const cls = r > 0 ? "win" : r < 0 ? "loss" : "";
     pnlCell = `<b class="${cls}">${fmtR(r)}</b>`;
   } else {
-    // An execution record reports P&L gross of fees; the headline shows it
-    // NET (gross − total fees), with both figures broken out after.
+    // closed_pnl is gross of fees; the headline shows PnL NET of fees
+    // (gross − total fees), with the gross and fee figures broken out after.
     const gross = trades.reduce((a, t) => a + (t.closed_pnl || 0), 0);
     const fees = trades.reduce((a, t) => a + (t.fee || 0), 0);
     const net = gross - fees;
@@ -601,16 +765,32 @@ function renderSummary(trades) {
     pnlCell = `<b class="${cls}">${fmtDollar(net)}</b> · gross ${fmtDollar(gross)} · fee $${fees.toFixed(2)}`;
   }
   document.getElementById("summary").innerHTML =
-    `trades — <b>${trades.length}</b> · <b>${wins}</b>W <b>${losses}</b>L <b>${scratches}</b>S · <b>${wr}%</b> WR · ${pnlCell}`;
+    `trades — <b>${trades.length}</b> · <b>${wins}</b>W <b>${losses}</b>L <b>${scratches}</b>S · <b>${wr}%</b> WR · ${pnlCell}` +
+    (trades.some(t => !t.exit_epoch) ? ` · <span class="fee">${trades.filter(t => !t.exit_epoch).length} open (no P&L until closed)</span>` : "") +
+    (skipped ? ` · <span class="fee">${skipped} skipped messages (not trades)</span>` : "");
+}
+
+
+// A backtest trade's "replay ▸" opens its decision on /replay: the click
+// selects the trade and starts the same per-trade traced re-run as the detail
+// panel's "replay decision" button (see startDecisionReplay).
+function replayLink(t) {
+  if (!decisionReplayable(t)) return "";
+  return ` · <a class="replay-link" href="#" title="Re-run this backtest with ${esc(t.asset)} traced and open /replay at this trade's decision">replay ▸</a>`;
 }
 
 function renderTradeList(trades) {
   const el = document.getElementById("trade-list");
   if (!trades.length) {
+    const none = KIND.empty && KIND.empty();
+    if (none) { el.innerHTML = `<div class="empty">${none}</div>`; return; }
     if (lastIngestError) {
+      const hint = KIND.errorHint
+        || "This source has no current data. Account positions and PnL are unknown.";
       el.innerHTML =
         `<div class="empty" style="color:var(--loss)">` +
-        `Couldn't load trades — ${esc(lastIngestError)}</div>`;
+        `Couldn't load trades — ${esc(lastIngestError)}<br>` +
+        `<span style="color:var(--dim)">${hint}</span></div>`;
     } else {
       el.innerHTML = `<div class="empty">No trades match.</div>`;
     }
@@ -618,43 +798,64 @@ function renderTradeList(trades) {
   }
   const rows = trades.map((t, i) => {
     const sel = selectedKey === keyOf(t) ? "selected" : "";
+    if (KIND.row) return KIND.row(t, i, sel);
     const pnlClass = t.outcome;
-    const hold = t.exit_epoch && t.entry_epoch
-      ? `${Math.round((t.exit_epoch - t.entry_epoch) / 60)}m` : "—";
+    const hold = KIND.held ? KIND.held(t) : t.exit_epoch && t.entry_epoch
+      ? `≈${Math.round((t.exit_epoch - t.entry_epoch) / 60)}m` : "—";
     const frac = riskFraction(t);
     const riskTag = frac != null
       ? ` <span class="risk-cut" title="took ${(frac * 100).toFixed(0)}% of the configured risk` +
         ` (size ${t.size} of intended ${t.intended_size})">⚠ ${(frac * 100).toFixed(0)}% R</span>`
       : "";
-    const sizeStr = t.size != null ? `size ${t.size}${riskTag}` : (t.signal_type || "");
+    // A backtest through a futures account shows its whole contracts and dollars.
+    const usdStr = t.pnl_dollars != null
+      ? ` · ${t.pnl_dollars < 0 ? "-" : "+"}$${Math.abs(t.pnl_dollars).toLocaleString(undefined, {maximumFractionDigits: 0})}` : "";
+    const sizeStr = t.contracts ? `${t.contracts} ct${usdStr}`
+      : t.size != null ? `size ${t.size}${riskTag}` : (t.signal_type || "");
     // Untracked-position reconcile marker: force-closed unowned position
     // (bug fingerprint) or re-adopted bracketed position (after a restart).
     const flagTag = t.flag
       ? ` <span class="flag-tag ${t.flag}" title="${esc(t.flag_detail || "")}">` +
-        `${t.flag === "untracked_close" ? "⚠ UNTRACKED CLOSE" : "RECOVERED"}</span>`
+        `${t.flag === "untracked_close" ? "⚠ UNTRACKED CLOSE"
+          : t.flag === "manual_close" ? "✋ MANUAL CLOSE" : "RECOVERED"}</span>`
       : "";
     // Short direction badge: SHRT / LONG (semantic loss/win colors).
-    const dirTag = t.direction === "short" ? "SHRT" : "LONG";
-    // A round-trip from an execution record carries its total fee (entry +
-    // exit legs); a backtest row has fee null, so no line shows there.
+    const dirTag = t.outcome === "skipped" ? "SKIP" : (t.direction === "short" ? "SHRT" : "LONG");
+    // On an account that copies traders each round-trip carries the trader's
+    // name; show it as a tag.
+    // It occupies its own grid column (see .trade.has-trader in theme.css), so
+    // the row gets an extra column here and the pnl cell stays right-aligned.
+    const who = traderOf(t);
+    const traderTag = who
+      ? `<span class="trader-tag${who.inferred ? " inferred" : ""}"${who.inferred ? ` title="${esc(who.note)}"` : ""}>${who.inferred ? "≈" : ""}${esc(who.name)}</span>`
+      : "";
+    // Live rows can carry the round-trip's total fee (entry +
+    // exit legs); backtest rows have fee null, so no line shows there.
     const feeLine = t.fee != null
       ? `<span class="fee">fee $${t.fee.toFixed(2)}</span>` : "";
     return `
-      <div class="trade ${sel}" data-idx="${i}">
+      <div class="trade ${who ? "has-trader" : ""} ${t.outcome === "skipped" ? "skipped" : ""} ${sel}" data-idx="${i}">
         <span class="rail"></span>
         <span class="asset">${t.asset}</span>
-        <span class="dir ${t.direction}">${dirTag}</span>
+        <span class="dir ${t.outcome === "skipped" ? "skip" : t.direction}">${dirTag}</span>${traderTag}
         <span class="when">${fmtWhen(t.entry_time)} · ${hold}</span>
-        <span class="pnl ${pnlClass}">${fmtPnl(t)}${feeLine}</span>
-        <span class="detail">${fmtPrice(t.entry_price)} → ${fmtPrice(t.exit_price)} · ${sizeStr}${flagTag}</span>
+        <span class="pnl ${pnlClass}">${t.outcome === "skipped" ? "SKIP" : fmtPnl(t)}${feeLine}</span>
+        <span class="detail">${t.outcome === "skipped" ? esc(t.skip_label || t.skip_reason || "skipped") : `${fmtPrice(t.entry_price)} → ${fmtPrice(t.exit_price)} · ${sizeStr}${flagTag}`}${replayLink(t)}</span>
       </div>
     `;
-  }).join("");
-  el.innerHTML = rows;
+  });
+  el.innerHTML = KIND.group ? KIND.group(trades, rows) : rows.join("");
   el.querySelectorAll(".trade").forEach((node) => {
-    node.addEventListener("click", () => {
+    node.addEventListener("click", (ev) => {
       const idx = parseInt(node.dataset.idx);
       selectTrade(trades[idx]);
+      if (ev.target.closest && ev.target.closest(".replay-link")) {
+        ev.preventDefault();
+        startDecisionReplay(trades[idx]);
+      }
+      // Stacked phone layout: the detail renders below the list, out of sight.
+      if (KIND.detailBelow && window.matchMedia("(max-width: 700px)").matches)
+        document.querySelector(".chart-area")?.scrollIntoView({block: "start"});
     });
   });
 }
@@ -664,41 +865,61 @@ function applyFilters() {
   const outcome = document.getElementById("outcome-filter").value;
   const direction = document.getElementById("direction-filter").value;
   let filtered = allTrades;
+  const onlyBtn = document.getElementById("only");
+  onlyBtn.hidden = !only.got;
+  if (only.got) {
+    filtered = filtered.filter(t => only.got.trades.has(`${t.asset}|${t.opportunity_id}`));
+    onlyBtn.textContent = `Only ${only.got.label} ✕`;
+  }
   if (asset) filtered = filtered.filter(t => t.asset === asset);
-  if (outcome) filtered = filtered.filter(t => t.outcome === outcome);
+  const facet = (KIND.facets || {})[outcome];
+  if (facet) filtered = filtered.filter(facet);
+  else if (outcome) filtered = filtered.filter(t => t.outcome === outcome);
   if (direction) filtered = filtered.filter(t => t.direction === direction);
+  // Open = a lot with no exit yet, closed = a matched round trip. A skipped message is neither, so either
+  // choice leaves the skips out (they are not trades and carry no P&L).
+  const status = document.getElementById("status-filter").value;
+  if (status === "open") filtered = filtered.filter(t => t.outcome !== "skipped" && !t.exit_epoch);
+  else if (status === "closed") filtered = filtered.filter(t => t.outcome !== "skipped" && !!t.exit_epoch);
   renderTradeList(filtered);
   renderSummary(filtered);
 }
 
 async function loadTrades({refresh = false} = {}) {
   const btn = document.getElementById("refresh-btn");
-  const prevLabel = btn.textContent;
-  if (refresh) {
-    btn.disabled = true;
-    btn.textContent = "Refreshing…";
-  }
+  if (refresh) btn.disabled = true;
   try {
-    const qs = new URLSearchParams({source, trader: TRADER});
+    const qs = new URLSearchParams(TRADER ? {source, trader: TRADER} : {source});
     if (refresh && source === "live") qs.set("refresh", "1");
+    if (useRuns()) {
+      qs.set("run", await VizRuns.pick()); syncUrl();
+      if (only.want) { qs.set("only", only.want); qs.set("parts", only.parts); }
+    }
+    // An account's own backtest is read from the run its setup names.
+    if (OWN_BT && source === "backtest" && OWN_BT.wanted()) qs.set("bt", OWN_BT.wanted());
     const resp = await fetch(`/api/trades?${qs}`);
     const data = await resp.json();
+    if (OWN_BT) OWN_BT.loaded(source === "backtest" ? data : null);
+    if (!resp.ok || (_SPEC.verified_source && data.instance_id !== _SPEC.instance_id)) throw new Error("Source identity mismatch or unavailable");
+    instanceStatus = data.source_status || null;
     allTrades = data.trades;
-    // Prefer the server's label so two run pages are never confusable at a
-    // glance; fall back to the static registry label otherwise.
+    only.got = data.only ? {label: data.only.label, trades: new Set(data.only.trades)} : null;
+    rebindSelectedTrade();
+    // Prefer the server's trader_label so the account pages are never
+    // confusable at a glance; fall back to the static label otherwise.
     const traderLabel = data.trader_label || TRADER_LABEL;
     const label = source === "backtest" ? "Backtest Trades" : traderLabel;
     document.title = label;
-    document.getElementById("page-title").textContent = label;
     // Label backtest results with the axes that produced them (from server
     // metadata, not the current selection — a reload or an in-flight edit could
     // otherwise mislabel a stale sidecar).
     updateAxesLabel(source === "backtest" ? data.meta : null);
     // …and, on a browser with no stored preference, adopt those same axes into
-    // the pickers. Otherwise the controls read live×market_hybrid (the hardcoded
-    // defaults) while the result on screen is whatever was last run — and the
+    // the pickers. Otherwise the controls read the default
+    // axes while the result on screen is whatever was last run — and the
     // next Run silently grades a DIFFERENT combination than the one displayed.
-    if (source === "backtest" && data.meta) adoptAxesFromMeta(data.meta);
+    if (!OWN_BT && source === "backtest" && data.meta && !VizRuns.saved) adoptAxesFromMeta(data.meta);
+    if (KIND.loaded) KIND.loaded();
     const assets = [...new Set(allTrades.map(t => t.asset))].sort();
     document.getElementById("asset-filter").innerHTML =
       `<option value="">All assets</option>` +
@@ -706,6 +927,7 @@ async function loadTrades({refresh = false} = {}) {
     applyFilters();
     updateBacktestStatus(data.exists, data.generated_at, data.freshness,
                          source === "backtest" && data.meta ? data.meta.dataset_override : null);
+    updateAccountLine(source === "backtest" ? data.account : null);
     lastIngestError = data.ingest_error || null;
     if (data.ingest_error) {
       console.warn("live ingest failed:", data.ingest_error);
@@ -720,15 +942,14 @@ async function loadTrades({refresh = false} = {}) {
     // disk came from a different run, say so once rather than letting the
     // URL's spec silently pass for the numbers on screen. Axes-only specs
     // (no @from..to) compare axes only.
-    if (urlSpecPending && source === "backtest" && data.exists
+    if (!OWN_BT && urlSpecPending && source === "backtest" && data.exists
         && data.meta && data.meta.uid) {
       urlSpecPending = false;
       const want = specUidOf(urlSpec);
       const got = (urlSpec.from || urlSpec.to)
         ? data.meta.uid : data.meta.uid.split("@")[0];
       if (got !== want) {
-        document.getElementById("bt-status").innerHTML +=
-          ` · <span class="stale">loaded result is a different run than the URL's spec — click Run to execute it</span>`;
+        noteLink("loaded result is a different run than the URL's spec — click Run to execute it");
       }
     }
     // Deep link: ?trade=<opportunity_id | row key> — legacy #pos=<position_id>
@@ -739,36 +960,46 @@ async function loadTrades({refresh = false} = {}) {
       if (want) {
         const t = allTrades.find(x => x.opportunity_id === want)
           || allTrades.find(x => keyOf(x) === want)
+          || allTrades.find(x => `${x.entry_epoch}-${x.asset}` === want)
           || allTrades.find(x => x.position_id === want);
         if (t) selectTrade(t);
       }
     }
+  } catch (error) {
+    if (!_SPEC.verified_source) throw error;
+    allTrades = [];
+    selectedKey = null;
+    instanceStatus = {state: "unreachable"};
+    lastIngestError = "Source unavailable; no current account state";
+    document.getElementById("chart").textContent = lastIngestError;
+    applyFilters();
   } finally {
-    if (refresh) {
-      btn.disabled = false;
-      btn.textContent = prevLabel;
-    }
+    if (refresh) btn.disabled = false;
   }
 }
 
 // Seed the three axis pickers from the loaded sidecar's meta, for axes the user
 // has never explicitly chosen on this browser. The sidecar is the only record of
 // what actually produced the numbers on screen, so it is a better default than
-// the hardcoded live×market_hybrid×live — which would otherwise leave the
+// the default axes — which would otherwise leave the
 // controls describing a run that isn't the one being displayed.
 //
 // A stored preference always wins: once the user has picked an axis, a result
-// loaded from disk must not move their selection under them. Date bounds are
-// deliberately NOT adopted — initBacktestDates() owns those.
+// loaded from disk must not move their selection under them. So does a
+// strategy's pinned fill lens: a sidecar graded under some other lens is the
+// mismatch the pin guards against, and the "loaded result is a different run"
+// notice already reports it. Date bounds are deliberately NOT adopted —
+// initBacktestDates() owns those.
 function adoptAxesFromMeta(meta) {
   const axes = [
     ["viz.strategy", "bt-strategy", meta.strategy, v => selectedStrategy = v],
-    ["viz.fill",     "bt-fill",     meta.fill,     v => selectedFill = v],
+    ["viz.fill",     "bt-fill",     meta.fill,     v => { selectedFill = v; fillMode = "result"; }],
     ["viz.dataset",  "bt-dataset",  meta.dataset,  v => selectedDataset = v],
   ];
   let adopted = false;
   for (const [key, id, val, assign] of axes) {
     if (!val || localStorage.getItem(key)) continue;
+    if (key === "viz.fill" && (fillMode === "link" || strategyFillPin(selectedStrategy))) continue;
     const sel = document.getElementById(id);
     // Only adopt a value the picker actually offers — a sidecar can outlive the
     // preset that produced it, and a phantom <option> would post an unknown
@@ -827,26 +1058,67 @@ function updateAxesLabel(meta) {
   el.appendChild(chip);
 }
 
-// `generated_at` of the report the trade list currently shows. The boot
-// resync compares it with what the status endpoint reports, so it can only skip
-// its reload when the two are the same report.
-let loadedGeneratedAt = null;
+// The futures account a backtest was sized through: whole contracts at a
+// dollar risk per trade. Hidden for a run graded in R at any size.
+function updateAccountLine(a) {
+  const el = document.getElementById("bt-account");
+  if (!el) return;
+  if (!a) { el.style.display = "none"; return; }
+  const money = (x) => `${x < 0 ? "-" : "+"}$${Math.abs(x).toLocaleString(undefined, {maximumFractionDigits: 0})}`;
+  el.textContent = `Whole contracts: $${a.risk_usd} a trade on $${a.size.toLocaleString()} · `
+    + `net ${money(a.net_usd)} (${a.r_on_budget >= 0 ? "+" : ""}${a.r_on_budget.toFixed(1)}R on the budget) · `
+    + `${a.too_wide_for_one_contract} orders too wide for one contract`;
+  el.style.display = "";
+}
+
+// One line on how far the loaded backtest's result could be luck (day-level
+// redraws of its trades, /api/durability/current), linking to the full page.
+// Fetched once per loaded run.
+let durabilityFor = null;
+async function refreshDurability(exists, generatedAt) {
+  const el = document.getElementById("bt-durability");
+  if (!el) return;
+  if (!exists) { el.style.display = "none"; durabilityFor = null; return; }
+  if (durabilityFor === generatedAt) return;
+  durabilityFor = generatedAt;
+  loadSplit();  // a finished run may have added a look
+  try {
+    const resp = await fetch("/api/durability/current");
+    if (!resp.ok) { el.style.display = "none"; return; }
+    const {record, durability: d} = await resp.json();
+    if (durabilityFor !== generatedAt) return;
+    if (!d || !d.trades) { el.style.display = "none"; return; }
+    const s = (x, n) => (x >= 0 ? "+" : "") + x.toFixed(n);
+    const zero = d.expectancy_p5 <= 0 && d.expectancy_p95 >= 0;
+    const outside = (record.band || "").split("+").filter((p) => p && p !== "design");
+    el.textContent = `${s(d.expectancy, 3)}R a trade, 90% of redraws ${s(d.expectancy_p5, 3)} to ${s(d.expectancy_p95, 3)}`
+      + (zero ? " (cannot be told from no edge)" : "")
+      + ` · t ${d.t == null ? "n/a" : s(d.t, 2)} · drawdown ${d.drawdown.actual.toFixed(1)}R, 99th ${d.drawdown.p99.toFixed(1)}R`
+      + (outside.length ? ` · range touches ${outside.join(" and ")}, counted` : "") + " · ";
+    const a = document.createElement("a");
+    a.href = "/durability?run=current"; a.textContent = "overview";
+    el.appendChild(a);
+    el.style.display = "";
+  } catch (e) { el.style.display = "none"; }
+}
 
 function updateBacktestStatus(exists, generatedAt, freshness, datasetOverride) {
-  loadedGeneratedAt = exists ? generatedAt : null;
-  if (source !== "backtest") return;
+  if (source !== "backtest" || VizRuns.saved) return;
+  if (!OWN_BT) refreshDurability(exists, generatedAt);
   const el = document.getElementById("bt-status");
+  if (OWN_BT) { OWN_BT.status(el, exists, generatedAt); return; }
   if (!exists) {
     el.innerHTML = `<span class="stale">No backtest yet — click Run.</span>`;
   } else {
     el.textContent = `Last run: ${fmtAgo(generatedAt)}`;
   }
-  // Flag a run built on incomplete local data: an asset whose candles stop
-  // short silently drops every trade it would have taken after that point.
+  renderLinkNotices();
+  // Flag a run built on incomplete local data (lagging asset / interior gap),
+  // which silently drops just-formed trades.
   const warn = document.getElementById("bt-freshness");
   if (warn) {
     if (freshness && freshness.stale) {
-      warn.textContent = `⚠ built on incomplete data: ${freshness.reason} — re-run once the missing candles are in place`;
+      warn.textContent = `⚠ built on incomplete data: ${freshness.reason} — re-run once the collector backfills`;
       warn.style.display = "";
     } else {
       warn.style.display = "none";
@@ -871,61 +1143,53 @@ function updateBacktestStatus(exists, generatedAt, freshness, datasetOverride) {
   }
 }
 
-// Show/hide the whole backtest-config section (header, grid, run row,
-// progress) based on the active source.
+// Show/hide the whole backtest-config section (header, grid, run row, progress)
+// based on the active source. It stays hidden on a live-only account.
 function showBacktestConfig(on) {
   const cfg = document.getElementById("backtest-config");
   if (cfg) cfg.style.display = on ? "" : "none";
 }
 
-
-// ══ Durable runs ════════════════════════════════════════════════════════
-// A backtest belongs to the SERVER, not to this tab. `/api/backtest/run`
-// returns the moment the subprocess is spawned, and every byte of progress
-// afterwards is read back from `/api/backtest/status` — so navigating away,
-// closing the tab, locking the phone or dropping off wifi cannot interrupt a
-// run, and a page that comes back only has to ask what is going on.
-//
-// The one thing worth keeping locally is WHICH run was ours, so an outcome
-// that landed while we were away reads as "your run finished" rather than
-// appearing from nowhere. That handle is the run_id the launch returned.
-const BT_RUN_KEY = "viz.btRunId";
-
-function rememberRun(id) {
-  try {
-    if (id) localStorage.setItem(BT_RUN_KEY, id);
-    else localStorage.removeItem(BT_RUN_KEY);
-  } catch (e) { /* private mode: we lose the wording, not the run */ }
-}
-function rememberedRun() {
-  try { return localStorage.getItem(BT_RUN_KEY) || ""; } catch (e) { return ""; }
+function setSource(next) {
+  if (source === next) return;
+  source = next;
+  localStorage.setItem("viz.source", source);
+  document.querySelectorAll(".source-toggle .seg").forEach(el => {
+    el.classList.toggle("active", el.dataset.source === source);
+  });
+  const bt = source === "backtest";
+  VizRuns.use(useRuns());
+  document.getElementById("backtest-controls").classList.toggle("hidden", !bt);
+  document.getElementById("bt-runrow").classList.toggle("hidden", !bt);
+  showBacktestConfig(bt);
+  showTraderRow(!bt);
+  initEnvBadge();
+  selectedKey = null;
+  selectedTradeParam = null;
+  urlTradeConsumed = true;
+  syncUrl();
+  loadTrades();
 }
 
 // Handle of the active progress poller, so we never run two at once.
 let btPollTimer = null;
-// The in-flight watch, if any. Doubles as the "already attached" flag, so
-// every entry point (launch, load, foregrounding) can call in freely.
-let btWatch = null;
-// Whether some entry point already owns the run row. Claimed SYNCHRONOUSLY,
-// before anything awaits, because `btWatch` is only set after a status fetch
-// and two entrants would both sail past a check made before it: a bfcache
-// restore fires visibilitychange AND pageshow, either can land in the middle
-// of runBacktest between its POST and its own poll, and both can race the
-// initial load. Two owners meant two pollers on one interval handle,
-// loadTrades twice, and the outcome note appended twice.
-let btBusy = false;
 
-// Run `fn` as the sole owner of the run row, or do nothing if it is taken.
-// The claim is safe because the check and the set both happen before the first
-// await, and nothing else can run in between.
-async function claimRunRow(fn) {
-  if (btBusy) return;
-  btBusy = true;
-  try {
-    return await fn();
-  } finally {
-    btBusy = false;
-  }
+// The Run button while a run is in flight: locked, relabelled and spinning
+// from the click itself, so the wait before the first progress report (the
+// data sync, then the engine start) never looks like a dead button.
+function setRunBusy(on) {
+  const btn = document.getElementById("bt-run-btn");
+  btn.disabled = on;
+  btn.classList.toggle("busy", on);
+  btn.textContent = on ? "Running" : "Run backtest";
+}
+
+// The progress bar before there is a fraction to show: a moving shimmer and
+// what is happening in words.
+function setBtProgressPending(text) {
+  showBtProgress(true);
+  document.getElementById("bt-progress").classList.add("indeterminate");
+  document.getElementById("bt-progress-pct").textContent = text;
 }
 
 function showBtProgress(on) {
@@ -959,204 +1223,69 @@ function setBtProgress(fraction, etaSeconds, elapsedSeconds, segLabel) {
   }
 }
 
-async function fetchBtStatus() {
-  // no-store: a status poll that a proxy or the bfcache answers from cache
-  // would freeze the bar on a stale frame.
-  const resp = await fetch("/api/backtest/status", {cache: "no-store"});
-  return await resp.json();
-}
-
-function segLabelOf(s) {
-  return (s.segments_total || 1) > 1
-    ? `year ${Math.min((s.segments_done || 0) + 1, s.segments_total)}/${s.segments_total}`
-    : "";
-}
-
-// Poll until the server stops reporting a live run, updating the bar each
-// tick. Resolves with the TERMINAL status object (carries error, if any).
-//
-// A failed poll is deliberately not terminal: a phone that lost signal
-// mid-run has to find the run again when it comes back, not conclude it died.
+// Poll /api/backtest/status until the run is no longer running, updating the
+// bar each tick. Returns the terminal status object (carries error, if any).
 function pollBacktest() {
-  if (btWatch) return btWatch;
-  btWatch = new Promise((resolve) => {
-    // The interval handle THIS watch owns. Ticks overlap — the interval is 1s
-    // and a fetch has no timeout — so a slow tick can land after its own watch
-    // is over and a NEW run has started. By then `btPollTimer` names the new
-    // run's interval, and letting the stale answer settle would clear the new
-    // run's timer, drop its watch and resolve a promise that is already
-    // settled: the bar freezes and Run stays disabled until a reload. A tick
-    // that is not from the current watch is simply dropped.
-    let timer = null;
-    const current = () => timer !== null && btPollTimer === timer;
+  return new Promise((resolve) => {
+    let lastStatus = null;
     const tick = async () => {
-      let s;
       try {
-        s = await fetchBtStatus();
+        const s = await (await fetch("/api/backtest/status")).json();
+        lastStatus = s;
+        if (s.running) {
+          const segLabel = s.segments_total > 1
+            ? `year ${Math.min(s.segments_done + 1, s.segments_total)}/${s.segments_total}`
+            : "";
+          if (s.queued) setBtProgressPending("waiting in the queue");
+          else setBtProgress(s.progress ?? 0, s.eta_seconds, s.elapsed_seconds, segLabel);
+        } else {
+          clearInterval(btPollTimer);
+          btPollTimer = null;
+          setBtProgress(1, s.eta_seconds, s.elapsed_seconds);
+          resolve(s);
+        }
       } catch (e) {
-        console.warn("status poll failed", e);  // transient — keep polling
-        return;
+        // Transient fetch error — keep polling; the run is likely still going.
+        console.warn("status poll failed", e);
       }
-      if (!current()) return;
-      if (s.running) {
-        setBtProgress(s.progress ?? 0, s.eta_seconds, s.elapsed_seconds, segLabelOf(s));
-        return;
-      }
-      clearInterval(timer);
-      btPollTimer = null;
-      btWatch = null;
-      setBtProgress(1, s.eta_seconds, s.elapsed_seconds);
-      resolve(s);
     };
-    // 1s, not the old 500ms: the bar's own 0.3s width transition carries the
-    // motion between ticks, and a phone on cellular should not spend two
-    // requests a second on a run that takes minutes.
-    timer = setInterval(tick, 1000);
-    btPollTimer = timer;
-    tick();  // fire immediately so the bar moves without a 1s gap
-  });
-  return btWatch;
-}
-
-// Watch a run that is in flight — ours or one this page merely found — and
-// report how it ends. This IS the re-attach: the page joins a run already
-// under way instead of owning it.
-async function attachToRun(s) {
-  const btn = document.getElementById("bt-run-btn");
-  const status = document.getElementById("bt-status");
-  const mine = !!s.run_id && s.run_id === rememberedRun();
-  btn.disabled = true;
-  const since = s.started_at && s.server_time
-    ? ` (${fmtDur(s.server_time - s.started_at)} in)` : "";
-  status.textContent = mine
-    ? `Running…${since}`
-    : `Attached to a run already in progress${since}`;
-  showBtProgress(true);
-  setBtProgress(s.progress ?? 0, s.eta_seconds, s.elapsed_seconds, segLabelOf(s));
-  try {
-    await reportOutcome(await pollBacktest(), mine ? "" : "started elsewhere");
-  } finally {
-    showBtProgress(false);
-    btn.disabled = false;
-  }
-}
-
-// Turn a terminal status into what the run row says, and pull in the result
-// when there is one. `note` is appended to a successful line — it is how a
-// page that was away says so.
-async function reportOutcome(s, note, {reload = true} = {}) {
-  const status = document.getElementById("bt-status");
-  // The note says WHOSE run this was and what to do about it, so it belongs on
-  // a failure just as much as on a result: without it a foreign run's error
-  // reads as the user's own launch having failed.
-  const tail = note ? ` <span class="stale">· ${esc(note)}</span>` : "";
-  if (s.run_id && s.run_id === rememberedRun()) rememberRun("");  // reported; now history
-  if (s.status === "interrupted") {
-    // Half a run is not a result. Say what happened rather than loading a
-    // sidecar that belongs to some earlier run.
-    status.innerHTML =
-      `<span class="stale">Interrupted: ${esc(s.error || "the run did not finish")}</span>` + tail;
-    return;
-  }
-  if (s.status === "error" || s.error) {
-    const msg = (s.error || "unknown error").slice(0, 200);
-    status.innerHTML = `<span class="stale">Failed: ${esc(msg)}</span>` + tail;
-    console.error(s.error);
-    return;
-  }
-  // loadTrades rewrites the run row as "Last run: …" via updateBacktestStatus.
-  // `reload: false` is for the caller that has just loaded the trades itself —
-  // the row is already current and only wants the note.
-  if (reload) await loadTrades();
-  if (tail) status.insertAdjacentHTML("beforeend", tail);
-}
-
-// Ask the server what is happening and join in. Called at load and every time
-// the page comes back to the foreground: a phone that slept through a run, a
-// tab restored from the back/forward cache, a reload mid-run, or a run started
-// from another device entirely.
-// `justLoaded` says the caller has already loaded the trades, so an outcome
-// that is ALREADY terminal needs only its note appended rather than a second
-// identical /api/trades round trip. It applies to that case alone: a run this
-// call attaches to and then watches end still reloads, because by then the
-// list on screen predates the result.
-function resyncBacktest({justLoaded = false} = {}) {
-  if (source !== "backtest") return;
-  return claimRunRow(async () => {
-    let s;
-    try {
-      s = await fetchBtStatus();
-    } catch (e) {
-      console.warn("backtest resync failed", e);
-      return;
-    }
-    if (s.running) {
-      await attachToRun(s);
-      return;
-    }
-    // Nothing in flight. If the run WE launched ended while this page was
-    // gone, say how it went — otherwise there is nothing to re-attach to and
-    // the row already reads "Last run: …".
-    if (s.run_id && s.run_id === rememberedRun()) {
-      // `justLoaded` alone is not enough to skip the reload: the run can finish
-      // between that load and this status fetch, and then the list on screen is
-      // the PREVIOUS result with a "finished while you were away" note under
-      // it. Skip only when the report the list came from is the one this
-      // outcome is about.
-      const showing = justLoaded && s.generated_at != null
-        && s.generated_at === loadedGeneratedAt;
-      await reportOutcome(s, "finished while you were away", {reload: !showing});
-    }
+    btPollTimer = setInterval(tick, 500);
+    tick();  // fire immediately so the bar moves without a 500ms gap
   });
 }
 
-// The status of whatever took the slot from us. A refusal marked `pending`
-// means the launch that beat us is still validating and has not seeded its
-// record yet, so /api/backtest/status would answer with the PREVIOUS run —
-// attaching to that shows an old result under a "that was another run" note,
-// for a run that started a moment later. Wait for the real one to appear. If
-// the launch that beat us turns out to fail validation, nothing ever appears
-// and the timeout falls through to telling the user to press Run again.
-async function liveRunAfter409(refusal) {
-  const deadline = Date.now() + 3000;
-  for (;;) {
-    let s;
-    try {
-      s = await fetchBtStatus();
-    } catch (e) {
-      // Null means "we never found out", which the caller has to say out loud
-      // rather than leave a stale "Running…" standing.
-      console.warn("status fetch after a 409 failed", e);
-      return null;
-    }
-    if (!refusal.pending || s.running || Date.now() >= deadline) return s;
-    await new Promise(r => setTimeout(r, 200));
-  }
-}
-
-function runBacktest() {
-  return claimRunRow(launchBacktest);
-}
-
-async function launchBacktest() {
+// {force: true} replays even when the engine holds a report for the same
+// inputs (the "rerun" link on a reused result).
+async function runBacktest(opts) {
+  if (OWN_BT) { await OWN_BT.run(); return; }
+  const force = !!(opts && opts.force === true);
   const btn = document.getElementById("bt-run-btn");
   const status = document.getElementById("bt-status");
-  btn.disabled = true;
+  if (btPollTimer) { clearInterval(btPollTimer); btPollTimer = null; }
+  setRunBusy(true);
+  editingSetup();
   status.textContent = "Syncing data…";
+  setBtProgressPending("syncing data");
   // A long-lived tab keeps whatever bounds were prefilled at load, so a run
   // clicked days later would silently end in the past. Re-fetch the range now
-  // and move each bound ONLY if it still equals the last auto-filled value —
-  // a manually edited date wins.
+  // (the endpoint rsyncs the parquets first) and move each bound ONLY if it
+  // still equals the last auto-filled value — a manually edited date wins.
   const fromEl = document.getElementById("bt-from");
   const toEl = document.getElementById("bt-to");
   const prev = {from: fromEl.value, to: toEl.value};
   const untouched = {from: prev.from === btAutoDates.from, to: prev.to === btAutoDates.to};
   await refreshBacktestTo();  // rewrites both inputs from the fresh range
-  if (!untouched.from && prev.from) fromEl.value = prev.from;
-  if (!untouched.to && prev.to) toEl.value = prev.to;
+  // Picked chips were just reapplied against the fresh range; only a typed
+  // date is put back.
+  if (!(btPartsPick && !maxHistOn())) {
+    if (!untouched.from && prev.from) fromEl.value = prev.from;
+    if (!untouched.to && prev.to) toEl.value = prev.to;
+  }
+  renderParts();
   const from = fromEl.value;
   const to = toEl.value;
-  status.textContent = "Running…";
+  status.textContent = "Starting…";
+  setBtProgressPending("starting");
   try {
     const strategy = document.getElementById("bt-strategy").value || undefined;
     const fill = document.getElementById("bt-fill").value || undefined;
@@ -1168,55 +1297,54 @@ async function launchBacktest() {
     const allow_dataset_override = !!(unlockEl && unlockEl.checked);
     // Warmup depth is the strategy's own [viz] warmup_days annotation — the
     // server resolves it per preset; there is deliberately no knob here.
-    // Kick off the run. This returns as soon as the subprocess exists: from
-    // here on the run is the server's, and the page is just an observer.
+    // Kick off the run (returns immediately with an ETA), then poll for progress.
+    // Decision trace for /replay: the whole run, warmup included, so no
+    // bar behind the engine's state is hidden. The server caps the run.
+    let trace;
+    const traceEl = document.getElementById("bt-trace");
+    if (traceEl && traceEl.checked) trace = {detail: "basic"};
     const resp = await fetch("/api/backtest/run", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({from, to, strategy, fill, dataset, allow_dataset_override}),
+      body: JSON.stringify({from, to, strategy, fill, dataset, allow_dataset_override, trace,
+                            assets: enabledAssets() || undefined, force: force || undefined,
+                            project: VizRuns.project === "all" ? undefined : VizRuns.project}),
     });
     const data = await resp.json();
-    if (resp.status === 409) {
-      // A run is already in flight, so ours never started. That is not a
-      // failure the user caused — attach to the one that is running instead of
-      // reporting one. Deliberately WITHOUT remembering its id: it is somebody
-      // else's run, and claiming it would relabel it "Running…" and then
-      // "finished while you were away", which is a different claim entirely.
-      const live = await liveRunAfter409(data);
-      if (live && live.running) { await attachToRun(live); return; }
-      if (!live) {
-        // The refusal is the last thing we heard from the server. We know our
-        // launch did not start; we do not know what took the slot, and the row
-        // is still showing the "Running…" it was given a moment ago — which is
-        // now the one thing we are sure is false. Say so instead. Whatever is
-        // actually going on gets picked up by the next resync, on the next
-        // foregrounding or reload.
-        status.innerHTML = `<span class="stale">Could not reach the server — `
-          + `your run did not start. Check the connection and press Run again.</span>`;
-        return;
-      }
-      // Nothing is running: either that run finished between our POST and this
-      // look, or the launch that beat us failed its own validation. Either way
-      // ours did not start, and nothing of ours failed — show what is there and
-      // say so.
-      await reportOutcome(live, "that was another run — press Run again to launch yours");
-      return;
-    }
     if (!resp.ok) {
-      status.innerHTML = `<span class="stale">Failed: ${esc(String(data.error || resp.status))}</span>`;
+      status.innerHTML = `<span class="stale">Failed: ${data.error || resp.status}</span>`;
       console.error(data);
+      showBtProgress(false);
       return;
     }
-    // Remember the handle BEFORE watching, so even a tab closed one second
-    // later comes back knowing which run to ask about.
-    rememberRun(data.run_id);
-    showBtProgress(true);
-    setBtProgress(0, data.eta_seconds, 0);
-    if (data.eta_seconds) status.textContent = `Running… (~${Math.round(data.eta_seconds)}s)`;
-    await reportOutcome(await pollBacktest(), "");
+    status.textContent = data.eta_seconds ? `Running… (~${Math.round(data.eta_seconds)}s)` : "Running…";
+    const final = await pollBacktest();
+    if (final && final.error) {
+      status.innerHTML = `<span class="stale">Failed: ${final.error.slice(0, 200)}</span>`;
+      console.error(final.error);
+      return;
+    }
+    // A queued run comes back as a saved record; the viz's own run is "current".
+    VizRuns.select((final && final.run) || "current");
+    only.want = only.got = null;
+    selectedKey = selectedTradeParam = null;
+    await loadTrades();
+    status.textContent = "Done";
+    if (final && final.cached) {
+      // Same inputs as a kept run: the engine returned it without replaying.
+      const note = document.createElement("span");
+      note.className = "bt-cached-note";
+      note.textContent = " · same inputs as a kept run, not rerun · ";
+      const again = document.createElement("a");
+      again.href = "#";
+      again.textContent = "rerun";
+      again.addEventListener("click", (e) => { e.preventDefault(); runBacktest({force: true}); });
+      note.appendChild(again);
+      status.appendChild(note);
+    }
   } finally {
     showBtProgress(false);
-    btn.disabled = false;
+    setRunBusy(false);
   }
 }
 
@@ -1236,11 +1364,144 @@ function maxHistOn() {
 // refresh can tell an untouched input from a manual edit.
 let btAutoDates = {from: null, to: null};
 
+// Shortest strategy-default window worth seeding once clipped to the chosen
+// dataset. Below this the strategy and the dataset simply do not overlap in
+// any useful way (see applyDateRange).
+const MIN_WINDOW_DAYS = 30;
+
+// ─── Design / validation / holdout chips ────────────────────────────────────
+// The strategies' split.toml cut into chips above the dates. A chip fills the
+// dates with its part, clipped to what the strategy has data for; neighbours
+// combine into one run (design + validation), a gap (design + holdout) is not
+// offered. Which chips are lit is read back off the date inputs, so a typed
+// range simply lights none. btPartsPick is the user's pick, kept across a
+// strategy or dataset change; null = the default dates.
+const PARTS = ["design", "validation", "holdout"];
+let btSplit = null, btLooks = {}, btPartsPick = null;
+
+async function loadSplit() {
+  try {
+    const resp = await fetch("/api/durability/split");
+    if (!resp.ok) return;
+    const j = await resp.json();
+    btSplit = j.split; btLooks = j.looks || {};
+  } catch (e) { /* no split: the row stays hidden */ }
+  renderParts();
+}
+
+// One part's dates clipped to the data the run can load, or null when the
+// strategy has none there.
+function partRange(part) {
+  if (!btSplit || !btSplit[part] || !btRange) return null;
+  const lo = btRange.earliest_full || btRange.earliest, hi = btRange.latest_full || btRange.latest;
+  if (!lo || !hi) return null;
+  const from = btSplit[part].from > lo ? btSplit[part].from : lo;
+  const to = btSplit[part].to && btSplit[part].to < hi ? btSplit[part].to : hi;
+  return from <= to ? {from, to} : null;
+}
+
+function partsRange(parts) {
+  const rs = parts.map(partRange);
+  if (!rs.length || rs.some((r) => !r)) return null;
+  return {from: rs[0].from, to: rs[rs.length - 1].to};
+}
+
+// The neighbouring parts whose range is exactly the date inputs, else [].
+function partsLit() {
+  const from = document.getElementById("bt-from").value, to = document.getElementById("bt-to").value;
+  for (let i = 0; i < PARTS.length; i++) {
+    for (let j = i; j < PARTS.length; j++) {
+      const r = partsRange(PARTS.slice(i, j + 1));
+      if (r && r.from === from && r.to === to) return PARTS.slice(i, j + 1);
+    }
+  }
+  return [];
+}
+
+function renderParts() {
+  const row = document.getElementById("bt-parts"), label = document.getElementById("bt-parts-label");
+  if (!row) return;
+  const show = !!btSplit && !OWN_BT;
+  row.style.display = label.style.display = show ? "" : "none";
+  if (!show) return;
+  const lit = maxHistOn() ? [] : partsLit();
+  const counts = btLooks[(selectedStrategy || "").split("/")[0]] || {};
+  row.textContent = "";
+  for (const part of PARTS) {
+    if (!btSplit[part]) continue;
+    const r = partRange(part);
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "part-chip" + (lit.includes(part) ? " on" : "");
+    b.textContent = part;
+    b.disabled = maxHistOn() || !r;
+    b.title = !r ? "no data for this strategy in " + part
+      : maxHistOn() ? "Max history is on: the run covers everything"
+      : `${r.from} to ${r.to}` + (part === "design" ? "" : " · every run here is counted");
+    if (part !== "design") {
+      const n = document.createElement("span");
+      n.className = "n"; n.textContent = String(counts[part] || 0);
+      n.title = "runs of this strategy that touched " + part;
+      b.appendChild(n);
+    }
+    b.addEventListener("click", () => togglePart(part));
+    row.appendChild(b);
+  }
+}
+
+function togglePart(part) {
+  const cur = partsLit(), i = PARTS.indexOf(part);
+  let next;
+  if (cur.includes(part)) {
+    // drop it from an end; the middle of three, or the only one, stays
+    if (cur.length > 1 && (part === cur[0] || part === cur[cur.length - 1])) next = cur.filter((p) => p !== part);
+    else next = cur;
+  } else {
+    const a = cur.length ? PARTS.indexOf(cur[0]) : -1, z = cur.length ? PARTS.indexOf(cur[cur.length - 1]) : -1;
+    // a neighbour extends the run, anything else starts over with this part
+    next = cur.length && (i === a - 1 || i === z + 1) ? PARTS.slice(Math.min(i, a), Math.max(i, z) + 1) : [part];
+  }
+  if (!partsRange(next)) next = [part];
+  btPartsPick = next;
+  editingSetup();
+  applyPartsPick();
+  syncUrl();
+}
+
+// Write the picked parts' range into the date inputs (false when it has no data).
+function applyPartsPick() {
+  const r = btPartsPick && !maxHistOn() ? partsRange(btPartsPick) : null;
+  if (r) {
+    document.getElementById("bt-from").value = r.from;
+    document.getElementById("bt-to").value = r.to;
+  }
+  renderParts();
+  return !!r;
+}
+
 function applyDateRange() {
   if (!btRange) return;
-  const useFull = maxHistOn();
-  const from = (useFull && btRange.earliest_full) || btRange.earliest;
-  const to = (useFull && btRange.latest_full) || btRange.latest;
+  // The design default is cut from everything the run can load, like Max
+  // history, not from the live parquet alone.
+  const useFull = maxHistOn() || !!(stratConstraints[selectedStrategy] || {}).window_design;
+  let from = (useFull && btRange.earliest_full) || btRange.earliest;
+  let to = (useFull && btRange.latest_full) || btRange.latest;
+  // The strategy's own default window narrows the auto-filled range (ISO
+  // dates compare as strings). A window that misses the selected dataset's
+  // data entirely is ignored
+  // rather than seeding an empty run — and so is one that only CLIPS it.
+  // Five years of preset window against data that ends in its first week leaves
+  // a run of a few trades. Too small a sliver means the pair is a mismatch,
+  // not a narrowing, so keep the dataset's own range and let the result be
+  // visibly the dataset's rather than a near-empty accident.
+  const win = strategyWindow(selectedStrategy);
+  if (win) {
+    const wf = win.from && (!from || win.from > from) ? win.from : from;
+    const wt = win.to && (!to || win.to < to) ? win.to : to;
+    const days = (a, b) =>
+      (Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400000;
+    if (wf && wt && wf <= wt && days(wf, wt) >= MIN_WINDOW_DAYS) { from = wf; to = wt; }
+  }
   if (from) { document.getElementById("bt-from").value = from; btAutoDates.from = from; }
   if (to) { document.getElementById("bt-to").value = to; btAutoDates.to = to; }
   // A ?bt= link's dates beat the auto-filled range (they ARE the setup being
@@ -1250,19 +1511,49 @@ function applyDateRange() {
   if (urlDates) {
     if (urlDates.from) document.getElementById("bt-from").value = urlDates.from;
     if (urlDates.to) document.getElementById("bt-to").value = urlDates.to;
+    noteWideLinkWindow(urlDates.from || from, urlDates.to || to);
+  } else {
+    applyPartsPick();  // the user's chips outlast a strategy or dataset change
   }
+  renderParts();
   syncUrl();
+}
+
+// A saved link's dates outrank the preset's default window — they ARE the
+// shared setup — but a link made before a preset declared its band scope can
+// still carry a multi-year span. On a band-scoped preset that is a different
+// object from the published number: warmup 0 links replay continuously, and
+// even re-warmed the chart is a stitch of bands, not the band. Say so once
+// rather than letting the old link quietly pass for the preset's result.
+let wideLinkNoted = false;
+function noteWideLinkWindow(from, to) {
+  if (wideLinkNoted || !from || !to) return;
+  // Only a preset's own reference window; the split's design default is not one.
+  if ((stratConstraints[selectedStrategy] || {}).window_design) return;
+  const win = strategyWindow(selectedStrategy);
+  if (!win || !win.from || !win.to) return;
+  const days = (a, b) =>
+    (Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400000;
+  const linkSpan = days(from, to), presetSpan = days(win.from, win.to);
+  if (!(linkSpan > presetSpan * 1.5 && linkSpan > 400)) return;
+  wideLinkNoted = true;
+  noteLink(`link's window (${from}..${to}) is much wider than this preset's `
+    + `reference band (${win.from}..${win.to}) — the run it describes is not `
+    + `the preset's published number`);
 }
 
 async function refreshBacktestTo() {
   try {
-    // Pass the selected dataset so the range reflects the files it redirects
-    // to, and the strategy, so an own-sources preset's range comes from ITS
-    // files rather than from a source-free dataset's fallback.
+    // Pass the selected dataset so the range reflects its donor files (deep
+    // history), not the live parquets — and the strategy, so an own-sources
+    // preset's range comes from ITS files (e.g. the full futures
+    // span) rather than the sourceless dataset's fallback to the live feed.
     const ds = document.getElementById("bt-dataset").value || selectedDataset || "";
     const st = document.getElementById("bt-strategy").value || selectedStrategy || "";
+    const kept = enabledAssets();
     const resp = await fetch("/api/backtest/range?dataset=" + encodeURIComponent(ds)
-      + "&strategy=" + encodeURIComponent(st));
+      + "&strategy=" + encodeURIComponent(st)
+      + (kept ? "&assets=" + encodeURIComponent(kept.join(",")) : ""));
     btRange = await resp.json();
     applyDateRange();
     return btRange;
@@ -1293,18 +1584,29 @@ async function initBacktestDates() {
   };
   chk.addEventListener("change", () => {
     localStorage.setItem("viz.maxHist", chk.checked ? "1" : "0");
-    urlDates = null;
+    editingSetup();
     applyMaxHist();
     applyDateRange();
   });
   // Manually edited dates are part of the shared setup too.
   for (const id of ["bt-from", "bt-to"]) {
     document.getElementById(id).addEventListener("change", () => {
-      urlDates = null;
+      btPartsPick = null;  // a typed range is its own thing
+      editingSetup();
+      renderParts();
       syncUrl();
     });
   }
   applyMaxHist();  // reflect the restored checkbox state on initial load
+  loadSplit();
+  // Paint a link's dates before awaiting the range fetch. applyDateRange()
+  // reapplies them once the fetch lands (they outrank the auto-filled range),
+  // so this only removes the seconds of BLANK inputs a deep link used to show
+  // while the round-trip was in flight.
+  if (urlDates) {
+    if (urlDates.from) document.getElementById("bt-from").value = urlDates.from;
+    if (urlDates.to) document.getElementById("bt-to").value = urlDates.to;
+  }
   const r = await refreshBacktestTo();
   if (!r) {
     document.getElementById("bt-from").value = iso(new Date(Date.now() - 14 * 86400000));
@@ -1314,30 +1616,81 @@ async function initBacktestDates() {
 
 // ─── Data-source editor ─────────────────────────────────────────────────────
 
-// Show the selected strategy's assets read-only (assets belong to the strategy,
-// not the dataset — there's nothing to edit here, just to see what trades).
+// Fetch the selected strategy's assets (the list belongs to the strategy; the
+// form can only switch some of them off for a run, see renderRunAssets).
 async function showStrategyAssets(strategy) {
   const el = document.getElementById("bt-assets");
   if (!el) return;
   let assets = [];
+  let perDataset = {};
   ownSourceStems = [];
   ownDatasetLabel = null;
   try {
     const info = await (await fetch("/api/sources?strategy=" + encodeURIComponent(strategy))).json();
     assets = info.assets || [];
+    perDataset = info.run_assets || {};
     ownSourceStems = info.own_source_stems || [];
     ownDatasetLabel = info.own_dataset_label || null;
   } catch (e) { console.warn("strategy assets fetch failed", e); }
-  // The grid supplies the "Assets" label; write just the value here.
-  el.textContent = assets.length ? assets.join(", ") : "—";
+  strategyAssets = assets;
+  runAssets = perDataset;
+  renderRunAssets();
   // Stems arrive async, after enforceStrategyDatasetPin already ran on the
   // strategy-change event — refresh the pinned option's display text now.
   updateDatasetPinLabels();
 }
 
+// The assets the selected strategy x dataset run trades, as the server resolves
+// them (runAssetList). Each is a chip; clicking one
+// switches that asset off for the next run (the engine then runs only the
+// rest). The last asset left on cannot be switched off.
+function renderRunAssets() {
+  const el = document.getElementById("bt-assets");
+  if (!el) return;
+  const assets = runAssetList();
+  el.textContent = "";
+  // The grid supplies the "Assets" label; write just the value here.
+  if (!assets.length) { el.textContent = "—"; return; }
+  const key = assets.join(",");
+  if (key !== shownAssetsKey) {
+    // A different list (other strategy or dataset): start with everything on,
+    // except for the subset a ?bt= link asked for.
+    shownAssetsKey = key;
+    disabledAssets = new Set(urlAssets ? assets.filter(a => !urlAssets.includes(a)) : []);
+    if (urlAssets) {
+      const unknown = urlAssets.filter(a => !assets.includes(a));
+      if (unknown.length) noteLink(`link names assets this run does not trade: ${unknown.join(", ")}`);
+      if (disabledAssets.size === assets.length) disabledAssets.clear();
+      urlAssets = null;
+      // The window depends on which assets run.
+      if (disabledAssets.size) refreshBacktestTo();
+    }
+  }
+  for (const a of assets) {
+    const off = disabledAssets.has(a);
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "asset-chip" + (off ? " off" : "");
+    chip.textContent = a;
+    chip.setAttribute("aria-pressed", String(!off));
+    chip.title = off ? `${a} is off for the next run. Click to switch it back on.`
+                     : `Click to run without ${a}.`;
+    chip.addEventListener("click", () => {
+      if (off) disabledAssets.delete(a);
+      else if (disabledAssets.size < assets.length - 1) disabledAssets.add(a);
+      else return;
+      renderRunAssets();
+      editingSetup();
+      refreshBacktestTo();
+      syncUrl();
+    });
+    el.appendChild(chip);
+  }
+}
+
 // Display text of the dataset options. Normally each option shows its preset
 // name; while an own-sources strategy pins the picker, the allowed (source-
-// free) options would name a feed the run never touches, since it will
+// free) options would show a dataset name when the run will
 // actually load the strategy's own [[source]] parquets. Worse, ALL the
 // source-free options are that same run (they contribute nothing to the
 // compose step), so relabelling each of them identically shows N duplicate
@@ -1374,11 +1727,10 @@ function updateDatasetPinLabels() {
 }
 
 // The single dataset option kept visible while an own-sources strategy pins
-// the picker. "live" is the neutral no-contribution choice (and the default
-// dataset); the display label carries the honest stems, so the value only
+// the picker. The default dataset is the neutral no-contribution choice; the display label carries the honest stems, so the value only
 // names the UID axis.
 function pinnedDatasetCanon() {
-  return sourcelessDatasets.includes("live.toml") ? "live.toml" : sourcelessDatasets[0];
+  return sourcelessDatasets.includes(DEFAULTS.dataset) ? DEFAULTS.dataset : sourcelessDatasets[0];
 }
 
 // Populate an axis <select> from a [{name, desc}] preset list. Each option shows
@@ -1424,10 +1776,7 @@ function enforceTickDatasetPin() {
       + "lens to change the dataset.";
   } else {
     dataSel.disabled = false;
-    dataSel.title = "Which candle files the strategy runs on. A dataset "
-      + "declares only data sources: a source-free one means each asset loads "
-      + "its own parquet, and one with [[source]] tables redirects assets to "
-      + "other file stems.";
+    dataSel.title = "Which candles the strategy runs on.";
   }
   return changed;
 }
@@ -1451,7 +1800,7 @@ function allowedDatasetsFor(strategy) {
   const c = stratConstraints[strategy];
   if (!c) return null;
   if (c.requires_dataset && c.requires_dataset.length) return new Set(c.requires_dataset);
-  if (c.own_sources) return new Set(sourcelessDatasets);
+  if (c.own_sources) return new Set([...sourcelessDatasets, ...assetDatasets]);
   return null;
 }
 
@@ -1513,7 +1862,8 @@ function enforceStrategyDatasetPin() {
   // to one visible canonical entry — park the VALUE there too, so the selection
   // never sits on a hidden twin.
   const ownPin = c.own_sources && !(c.requires_dataset && c.requires_dataset.length);
-  const want = (!free && ownPin) ? pinnedDatasetCanon() : null;
+  const want = (!free && ownPin && !assetDatasets.includes(dataSel.value))
+    ? pinnedDatasetCanon() : null;
   if (want && allowed.has(want) && dataSel.value !== want) {
     dataSel.value = want;
     selectedDataset = want;
@@ -1529,18 +1879,140 @@ function enforceStrategyDatasetPin() {
       changed = true;
     }
   }
+  if (changed) renderRunAssets();
   return changed;
 }
 
 // Update the caption line to describe the currently-selected fill lens (the axis
 // most worth explaining), so the user sees what the fill actually does.
+// The lead-in also says HOW the lens was chosen (deep link / your pick /
+// pinned by the preset / global default), so a run under a lens other
+// than its pin is visible before Run, not after a debugging round.
 function updateFillCaption() {
   const cap = document.getElementById("bt-caption");
   if (!cap) return;
   // The preset comments themselves start with "Fill lens:" — strip it so the
   // prepended label doesn't double up ("Fill lens: Fill lens: HYBRID …").
   const desc = (fillDescs[selectedFill] || "").replace(/^fill lens:\s*/i, "");
-  cap.textContent = desc ? `Fill lens: ${desc}` : "";
+  const name = (selectedFill || "").replace(/\.toml$/, "");
+  const pin = strategyFillPin(selectedStrategy);
+  const pinName = pin ? pin.replace(/\.toml$/, "") : null;
+  const strat = (selectedStrategy || "").replace(/\.toml$/, "");
+  let how;
+  if (fillMode === "pin") how = `pinned by ${strat}`;
+  else if (fillMode === "link") how = "from the link";
+  else if (fillMode === "user") how = "your pick";
+  else if (fillMode === "result") how = "from the loaded result";
+  else how = "global default";
+  if (fillMode !== "pin" && pin && pin !== selectedFill) {
+    how += `; ${strat} is graded with ${pinName}`;
+  }
+  // The note sits under the Fill lens picker, so it does not repeat the name.
+  cap.textContent = how.charAt(0).toUpperCase() + how.slice(1) + (desc ? `: ${desc}` : "");
+}
+
+// A dropdown whose list explains its entries: the native <select> stays in the
+// page as the value holder (every reader and writer of it keeps working) and
+// is drawn as a button plus a list; hovering or arrowing onto an entry shows
+// describe(value) under the list. A native <option> cannot show a tooltip
+// while its menu is open, which is why this exists.
+function describedSelect(sel) {
+  const describe = (o) => (o.title || "").replace(/^fill lens:\s*/i, "");
+  const wrap = document.createElement("div");
+  wrap.className = "pick";
+  const btn = document.createElement("button");
+  btn.type = "button"; btn.className = "pick-btn";
+  btn.setAttribute("aria-haspopup", "listbox"); btn.setAttribute("aria-expanded", "false");
+  const menu = document.createElement("div");
+  menu.className = "pick-menu"; menu.hidden = true;
+  const list = document.createElement("div");
+  list.className = "pick-list"; list.setAttribute("role", "listbox");
+  const note = document.createElement("div");
+  note.className = "pick-desc";
+  menu.append(list, note);
+  sel.parentNode.insertBefore(wrap, sel);
+  wrap.append(sel, btn, menu);
+  sel.classList.add("pick-native"); sel.tabIndex = -1;
+  let active = -1;
+  const opts = () => Array.from(sel.options);
+  const label = () => {
+    const o = sel.options[sel.selectedIndex];
+    btn.textContent = o ? o.textContent : "";
+  };
+  const setActive = (i) => {
+    active = i;
+    Array.from(list.querySelectorAll(".pick-row")).forEach((row, k) => row.classList.toggle("active", k === i));
+    const o = opts()[i];
+    note.textContent = o ? (describe(o) || "No description in the preset file.") : "";
+  };
+  const close = () => { menu.hidden = true; btn.setAttribute("aria-expanded", "false"); };
+  const choose = (i) => {
+    const o = opts()[i];
+    if (!o || o.disabled) return;
+    close(); btn.focus();
+    if (sel.value === o.value) return;
+    sel.value = o.value;
+    sel.dispatchEvent(new Event("change", {bubbles: true}));
+  };
+  const open = () => {
+    list.textContent = "";
+    let group = null;
+    opts().forEach((o, i) => {
+      // An <optgroup> shows as a heading above its first option.
+      const g = o.parentNode && o.parentNode.tagName === "OPTGROUP" ? o.parentNode.label : null;
+      if (g && g !== group) {
+        const head = document.createElement("div");
+        head.className = "pick-group";
+        head.textContent = g;
+        list.appendChild(head);
+      }
+      group = g;
+      const row = document.createElement("div");
+      row.className = "pick-row" + (o.disabled ? " disabled" : "") + (o.selected ? " selected" : "");
+      row.setAttribute("role", "option"); row.setAttribute("aria-selected", o.selected ? "true" : "false");
+      row.textContent = o.textContent;
+      row.addEventListener("mouseenter", () => setActive(i));
+      row.addEventListener("click", () => choose(i));
+      list.appendChild(row);
+    });
+    menu.hidden = false; btn.setAttribute("aria-expanded", "true");
+    setActive(Math.max(0, sel.selectedIndex));
+  };
+  const step = (d) => {
+    const all = opts();
+    for (let k = 1; k <= all.length; k++) {
+      const i = (active + d * k + all.length * k) % all.length;
+      if (!all[i].disabled) { setActive(i); return; }
+    }
+  };
+  btn.addEventListener("click", () => (menu.hidden ? open() : close()));
+  btn.addEventListener("keydown", (ev) => {
+    if (menu.hidden) {
+      if (["ArrowDown", "ArrowUp", "Enter", " "].includes(ev.key)) { ev.preventDefault(); open(); }
+      return;
+    }
+    if (ev.key === "ArrowDown") { ev.preventDefault(); step(1); }
+    else if (ev.key === "ArrowUp") { ev.preventDefault(); step(-1); }
+    else if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); choose(active); }
+    else if (ev.key === "Escape") { ev.preventDefault(); close(); }
+  });
+  document.addEventListener("mousedown", (ev) => { if (!wrap.contains(ev.target)) close(); });
+  // Keep the button's text on the select's value however it changes: a user
+  // pick, a rebuilt option list, or a script assigning .value / .selectedIndex.
+  // A locked select (the tick lens pins the dataset) locks the button too.
+  const sync = () => { label(); btn.disabled = sel.disabled; btn.title = sel.title; };
+  sel.addEventListener("change", label);
+  new MutationObserver(sync).observe(sel, {childList: true, subtree: true, characterData: true, attributes: true});
+  sync();
+  for (const prop of ["value", "selectedIndex"]) {
+    const d = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, prop);
+    Object.defineProperty(sel, prop, {
+      configurable: true,
+      get() { return d.get.call(this); },
+      set(v) { d.set.call(this, v); label(); },
+    });
+  }
+  label();
 }
 
 // Populate the Strategy, Fill lens, and Dataset dropdowns. A backtest run is the
@@ -1548,9 +2020,12 @@ function updateFillCaption() {
 // (data sources) — three orthogonal axes the user picks independently.
 async function initSources() {
   let strategies = [], fills = [], datasets = [];
-  let defStrat = "example.toml", defFill = "market_hybrid.toml", defData = "local.toml";
+  let defStrat = DEFAULTS.strategy, defFill = DEFAULTS.fill, defData = DEFAULTS.dataset;
   try {
-    const r = await (await fetch("/api/sources")).json();
+    // The strategy list is the picker allowlist (_picker.toml);
+    // ?presets=all on the page URL lists every preset under the root.
+    const allPresets = URL_QS.get("presets") === "all";
+    const r = await (await fetch("/api/sources" + (allPresets ? "?all=1" : ""))).json();
     strategies = r.strategies || [];
     fills = r.fills || [];
     datasets = r.datasets || [];
@@ -1559,6 +2034,27 @@ async function initSources() {
     defData = r.default_dataset || defData;
     if (r.tick_dataset) tickDataset = r.tick_dataset;
     if (r.sourceless_datasets) sourcelessDatasets = r.sourceless_datasets;
+    if (r.asset_datasets) assetDatasets = r.asset_datasets;
+    if (r.dataset_assets) datasetAssets = r.dataset_assets;
+    // A ?bt= link may name a preset the picker allowlist hides (a candidate,
+    // a reference port). The link IS the setup being shared, so the dropdown
+    // must offer it — otherwise fillAxisSelect silently falls back to the
+    // default and Run executes the wrong preset. Resolve it against the full
+    // set (the same set the run endpoint validates against) and append it;
+    // a name that isn't a preset at all stays out and is flagged below.
+    // The same rescue is owed to a preset the USER selected and that was
+    // persisted: leaving Trades for Equity and coming back is a fresh page load
+    // with no ?bt= (the Equity link carries only ?trader=), so an off-allowlist
+    // strategy would otherwise be coerced to the default here — and then
+    // written back over the stored preference below, losing it for good.
+    const want = (urlSpec && urlSpec.strategy) || localStorage.getItem("viz.strategy");
+    if (want && !allPresets && !strategies.some(p => p.name === want)) {
+      try {
+        const full = await (await fetch("/api/sources?all=1")).json();
+        const hit = (full.strategies || []).find(p => p.name === want);
+        if (hit) strategies = strategies.concat([hit]);
+      } catch (e) { console.warn("full preset list fetch failed", e); }
+    }
   } catch (e) { console.warn("sources fetch failed", e); }
 
   fillDescs = {};
@@ -1572,12 +2068,28 @@ async function initSources() {
     stratConstraints[p.name] = {
       requires_dataset: p.requires_dataset || [],
       own_sources: !!p.own_sources,
+      fill: p.fill || null,
+      window: p.window || null,
+      window_design: !!p.window_design,
     };
   }
 
   const stratSel = document.getElementById("bt-strategy");
+  const askedStrategy = selectedStrategy;
   selectedStrategy = fillAxisSelect(stratSel, strategies, selectedStrategy, defStrat);
-  localStorage.setItem("viz.strategy", selectedStrategy);
+  // Persist only a selection that was actually honoured. fillAxisSelect coerces
+  // a name the option list does not carry down to the default, and writing that
+  // back would destroy the stored preference on a transient list miss — the
+  // user's real choice is then unrecoverable even by reloading.
+  if (selectedStrategy === askedStrategy) {
+    localStorage.setItem("viz.strategy", selectedStrategy);
+  }
+  // The link asked for a strategy that no preset provides: say so rather than
+  // letting the fallback selection pass for the linked setup.
+  if (urlSpec && urlSpec.strategy && selectedStrategy !== urlSpec.strategy) {
+    noteLink(`URL names unknown strategy preset ${urlSpec.strategy.replace(/\.toml$/, "")}`
+      + ` — picker fell back to ${selectedStrategy.replace(/\.toml$/, "")}`);
+  }
   stratSel.addEventListener("change", () => {
     selectedStrategy = stratSel.value;
     localStorage.setItem("viz.strategy", selectedStrategy);
@@ -1590,7 +2102,19 @@ async function initSources() {
     // PREVIOUS strategy's stems while that request is in flight.
     ownSourceStems = [];
     ownDatasetLabel = null;
-    urlDates = null;  // user is editing the setup — the link's dates stop pinning
+    editingSetup();  // the link's dates stop pinning
+    // The fill lens follows the new preset's pin unless the user's own pick
+    // was made under that same pin (see resolveFill). A link's lens stops
+    // pinning once the setup is being edited — it was remembered as a pick.
+    const fillSel = document.getElementById("bt-fill");
+    const r = resolveFill(null, storedFillPick(), strategyFillPin(selectedStrategy), defFill);
+    if (fillSel && Array.from(fillSel.options).some(o => o.value === r.fill)) {
+      fillSel.value = r.fill;
+      selectedFill = r.fill;
+      fillMode = r.mode;
+    }
+    updateFillCaption();
+    enforceTickDatasetPin();
     enforceStrategyDatasetPin();
     // Always refresh the range: it depends on the strategy itself now (an
     // own-sources preset ranges over its own files), not just the dataset.
@@ -1600,16 +2124,27 @@ async function initSources() {
   });
 
   const fillSel = document.getElementById("bt-fill");
-  selectedFill = fillAxisSelect(fillSel, fills, selectedFill, defFill);
-  localStorage.setItem("viz.fill", selectedFill);
+  // A link that names a lens is an explicit choice: remembered like a pick,
+  // under the linked strategy's pin, so a reload keeps it.
+  if (urlSpec && urlSpec.fill) rememberFillPick(urlSpec.fill, strategyFillPin(selectedStrategy));
+  const resolved = resolveFill(
+    urlSpec && urlSpec.fill, storedFillPick(), strategyFillPin(selectedStrategy), defFill,
+  );
+  selectedFill = fillAxisSelect(fillSel, fills, resolved.fill, defFill);
+  fillMode = selectedFill === resolved.fill ? resolved.mode : "default";
+  if (urlSpec && urlSpec.fill && selectedFill !== urlSpec.fill) {
+    noteLink(`URL names unknown fill lens ${urlSpec.fill.replace(/\.toml$/, "")}`
+      + ` — picker fell back to ${selectedFill.replace(/\.toml$/, "")}`);
+  }
   fillSel.addEventListener("change", () => {
     selectedFill = fillSel.value;
-    localStorage.setItem("viz.fill", selectedFill);
+    fillMode = "user";
+    rememberFillPick(selectedFill, strategyFillPin(selectedStrategy));
     updateFillCaption();
     // Tick lens pins/locks the dataset; if that moved the dataset, its backing
     // files (and so the valid date range) changed too. Leaving a tick lens
     // hands the axis back to the strategy pin, so re-apply that after.
-    urlDates = null;
+    editingSetup();
     const moved = enforceTickDatasetPin();
     const moved2 = enforceStrategyDatasetPin();
     if (moved || moved2) refreshBacktestTo();
@@ -1620,10 +2155,15 @@ async function initSources() {
   const dataSel = document.getElementById("bt-dataset");
   selectedDataset = fillAxisSelect(dataSel, datasets, selectedDataset, defData);
   localStorage.setItem("viz.dataset", selectedDataset);
+  if (urlSpec && urlSpec.dataset && selectedDataset !== urlSpec.dataset) {
+    noteLink(`URL names unknown dataset ${urlSpec.dataset.replace(/\.toml$/, "")}`
+      + ` — picker fell back to ${selectedDataset.replace(/\.toml$/, "")}`);
+  }
   dataSel.addEventListener("change", () => {
     selectedDataset = dataSel.value;
     localStorage.setItem("viz.dataset", selectedDataset);
-    urlDates = null;
+    renderRunAssets();
+    editingSetup();
     // Different dataset → different backing files → different date range.
     refreshBacktestTo();
     syncUrl();
@@ -1641,38 +2181,96 @@ async function initSources() {
   // strategy was restored from localStorage above.
   enforceTickDatasetPin();
   enforceStrategyDatasetPin();
+  // The axes are resolved (pin, link, stored pick, default): rewrite the
+  // address bar now so the copied link names the lens and dataset this
+  // resolution chose, not the pre-resolution defaults an earlier date-range
+  // sync wrote.
+  syncUrl();
 
   await showStrategyAssets(stratSel.value || defStrat);
 }
 
-// The backtest config is the only mode this page has, so its controls are
-// simply revealed at init rather than toggled against a source.
 function initSourceToggle() {
-  document.getElementById("backtest-controls").classList.remove("hidden");
-  document.getElementById("bt-runrow").classList.remove("hidden");
-  showBacktestConfig(true);
+  // A chartless account with no kept bot backtests is live-only: hide the
+  // Live/Backtest toggle and the entire backtest-config section (header, grid,
+  // run row, progress).
+  if (!HAS_BACKTEST) {
+    document.querySelector(".source-toggle").style.display = "none";
+    document.getElementById("backtest-controls").classList.add("hidden");
+    document.getElementById("bt-runrow").classList.add("hidden");
+    showBacktestConfig(false);
+    return;
+  }
+  document.querySelectorAll(".source-toggle .seg").forEach(el => {
+    el.classList.toggle("active", el.dataset.source === source);
+    el.addEventListener("click", () => setSource(el.dataset.source));
+  });
+  const bt = source === "backtest";
+  document.getElementById("backtest-controls").classList.toggle("hidden", !bt);
+  document.getElementById("bt-runrow").classList.toggle("hidden", !bt);
+  showBacktestConfig(bt);
+  showTraderRow(!bt);
 }
 
-// Build the run dropdown from the injected registry (TRADERS): one option per
-// registry entry, in registry order, with the current run selected. Picking a
-// run navigates to its stable "/<key>" URL. No name literals here — every
-// option comes from what the server discovered on disk.
+// Build the live-strat dropdown from the injected registry (TRADERS): one option
+// per registry entry, in registry order; the current trader is selected;
+// unconfigured entries render disabled with a "not configured" note. Archived
+// (retired) traders are hidden — they aren't live strats — unless the page IS
+// that trader's history, where the option appears so the picker doesn't show a
+// wrong selection and still offers the way back to the live accounts. Picking a
+// trader navigates to its stable "/<key>" URL. No name literals here. The row is
+// hidden in backtest mode (see showTraderRow) — backtests aren't per-account.
 function initTraderSelect() {
   const sel = document.getElementById("trader-select");
   if (!sel) return;
   sel.innerHTML = "";
+  // One <optgroup> per stake, real money first; registry order is kept inside
+  // a group, and an entry that declares no env sits ungrouped after them.
+  const groups = {};
+  const groupFor = (t) => {
+    const name = ENV_GROUPS[t.env];
+    if (!name) return sel;
+    if (!groups[t.env]) {
+      groups[t.env] = document.createElement("optgroup");
+      groups[t.env].label = name;
+    }
+    return groups[t.env];
+  };
+  const loose = [];
   for (const t of TRADERS) {
     if (t.archived && t.key !== TRADER) continue;
     const opt = document.createElement("option");
     opt.value = t.key;
-    opt.textContent = t.configured ? t.label : `${t.label} — not configured`;
+    const note = kindOf(t).note && kindOf(t).note(t);
+    opt.textContent = note ? `${t.label} — ${note}` : (t.configured ? t.label : `${t.label} — not configured`);
     opt.disabled = !t.configured;
     opt.selected = t.key === TRADER;
-    sel.appendChild(opt);
+    const parent = groupFor(t);
+    if (parent === sel) loose.push(opt); else parent.appendChild(opt);
   }
+  for (const env of Object.keys(ENV_GROUPS)) if (groups[env]) sel.appendChild(groups[env]);
+  for (const opt of loose) sel.appendChild(opt);
+  sel.value = TRADER;
   sel.addEventListener("change", () => {
     if (sel.value !== TRADER) location.href = `/${sel.value}`;
   });
+}
+
+// The stake badge beside the title: says outright whether the trades below
+// risked real money. Hidden when the registry entry declares no env.
+function initEnvBadge() {
+  const el = document.getElementById("env-badge");
+  if (!el || !TRADER_ENV) return;
+  el.textContent = ENV_NAMES[TRADER_ENV];
+  // The stake is the account's. A backtest risked nothing, so the badge is
+  // off while the list shows one.
+  el.hidden = source === "backtest";
+}
+
+// The account picker only makes sense when viewing live trades.
+function showTraderRow(on) {
+  const row = document.getElementById("trader-row");
+  if (row) row.style.display = on && HAS_LIVE ? "" : "none";
 }
 
 // Candle `time` values are raw UTC unix seconds. Lightweight-charts renders
@@ -1726,20 +2324,41 @@ function ensureChart() {
     borderDownColor: "#ff5d52",
     wickUpColor: "#37d67a",
     wickDownColor: "#ff5d52",
+    // The series' own last-price line and label sit at the close of the newest
+    // LOADED bar, which lazy-load keeps moving; unlabelled, it read as a
+    // second trade level. The trade's levels are the price lines below.
+    priceLineVisible: false,
+    lastValueVisible: false,
+    // Keep the trade's levels and its steps on the price scale while any
+    // part of the trade is on screen.
+    autoscaleInfoProvider: (original) => {
+      const res = original();
+      const ov = tradeOverlay, tr = ov && ov.trade;
+      const vis = chart ? chart.timeScale().getVisibleRange() : null;
+      if (!tr || !vis) return res;
+      const t0 = stepsStart(ov.shapes, tr.t0) ?? tr.t0;
+      const t1 = tr.t1 ?? Infinity;
+      if (t0 == null || t0 > vis.to || t1 < vis.from) return res;
+      const r = stepsPriceRange(ov.shapes, tr);
+      if (!r) return res;
+      const pad = (r.hi - r.lo) * 0.05;
+      if (!res || !res.priceRange) return { priceRange: { minValue: r.lo - pad, maxValue: r.hi + pad } };
+      return { ...res, priceRange: {
+        minValue: Math.min(res.priceRange.minValue, r.lo - pad),
+        maxValue: Math.max(res.priceRange.maxValue, r.hi + pad) } };
+    },
   });
-  // Observe the BOX, not the window: on a phone the container changes size
-  // for reasons a resize event never fires for — the pane switch, the URL bar
-  // collapsing as you scroll, an orientation change that lands mid-frame.
-  if (window.ResizeObserver) {
-    new ResizeObserver(fitChart).observe(container);
-  } else {
-    window.addEventListener("resize", fitChart);
-  }
+  tradeOverlay = new TradeStepsOverlay();
+  tradeOverlay.fmt = fmtPrice;
+  candleSeries.attachPrimitive(tradeOverlay);
+  wirePointerHold(container);
+  window.addEventListener("resize", () => chart.resize(container.clientWidth, container.clientHeight));
 }
 
 function clearOverlays() {
   priceLines.forEach(pl => candleSeries.removePriceLine(pl));
   priceLines = [];
+  if (tradeOverlay) tradeOverlay.clear();
   overlaySeries.forEach(s => chart.removeSeries(s));
   overlaySeries = [];
   candleSeries.setMarkers([]);
@@ -1758,10 +2377,32 @@ async function fetchCandleWindow(asset, startEpoch, endEpoch) {
     pad_minutes: "0",
     source: loadCtx ? loadCtx.source : source,
   });
+  if (useRuns()) params.set("run", VizRuns.id);
   const resp = await fetch("/api/chart?" + params.toString());
   if (!resp.ok) return [];
   const data = await resp.json();
   return (data && data.candles) ? data.candles : [];
+}
+
+// A drag in progress is anchored to its distance from the NEWEST bar, so bars
+// appended mid-drag yank the view on the next mouse move however the range is
+// restored. Chunks that arrive while a button is down wait here and merge on
+// release.
+let pointerDown = false;
+let pendingCandles = [];
+function wirePointerHold(container) {
+  container.addEventListener("pointerdown", () => { pointerDown = true; });
+  window.addEventListener("pointerup", () => {
+    pointerDown = false;
+    if (!pendingCandles.length) return;
+    const extra = pendingCandles;
+    pendingCandles = [];
+    if (chart && candleSeries) mergeCandles(extra);
+  });
+}
+function mergeWhenIdle(extra) {
+  if (pointerDown) pendingCandles = pendingCandles.concat(extra);
+  else mergeCandles(extra);
 }
 
 // Merge new candles into loadedCandles (dedup by time), keep sorted, and push
@@ -1774,13 +2415,25 @@ function mergeCandles(extra) {
     if (!seen.has(c.time)) { loadedCandles.push(c); seen.add(c.time); added++; }
   }
   if (!added) return false;
+  // setData keeps the distance to the NEWEST bar (shiftVisibleRangeOnNewBar
+  // only governs update()), so appending a chunk on the right threw the view
+  // hours forward mid-pan, and the jump could land near the new edge and fire
+  // another load. Hold the bars on screen where they were: existing bars move
+  // up in logical index by the number of bars prepended before them.
+  const ts = chart.timeScale();
+  const range = ts.getVisibleLogicalRange();
+  const oldFirst = loadedCandles[0].time;
   loadedCandles.sort((a, b) => a.time - b.time);
+  let prepended = 0;
+  while (loadedCandles[prepended].time < oldFirst) prepended++;
   candleSeries.setData(loadedCandles);
+  if (tradeOverlay) tradeOverlay.setBars(loadedCandles);
+  if (range) ts.setVisibleLogicalRange({ from: range.from + prepended, to: range.to + prepended });
   return true;
 }
 
 async function extendLeft() {
-  if (loadingLeft || !loadCtx || !loadedCandles.length) return;
+  if (loadingLeft || pendingCandles.length || !loadCtx || !loadedCandles.length) return;
   loadingLeft = true;
   const gen = loadGen;
   try {
@@ -1788,14 +2441,14 @@ async function extendLeft() {
     const extra = await fetchCandleWindow(
       loadCtx.asset, oldest - LAZY_CHUNK_MIN * 60, oldest);
     if (gen !== loadGen) return;  // user switched trades mid-fetch
-    mergeCandles(extra);
+    mergeWhenIdle(extra);
   } finally {
     loadingLeft = false;
   }
 }
 
 async function extendRight() {
-  if (loadingRight || !loadCtx || !loadedCandles.length) return;
+  if (loadingRight || pendingCandles.length || !loadCtx || !loadedCandles.length) return;
   loadingRight = true;
   const gen = loadGen;
   try {
@@ -1803,7 +2456,7 @@ async function extendRight() {
     const extra = await fetchCandleWindow(
       loadCtx.asset, newest, newest + LAZY_CHUNK_MIN * 60);
     if (gen !== loadGen) return;  // user switched trades mid-fetch
-    mergeCandles(extra);
+    mergeWhenIdle(extra);
   } finally {
     loadingRight = false;
   }
@@ -1853,15 +2506,163 @@ function addFillDot(time, price, color) {
   overlaySeries.push(s);
 }
 
+document.getElementById("mobile-filters").addEventListener("click", function () {
+  const open = document.body.classList.toggle("filters-open");
+  this.setAttribute("aria-expanded", String(open));
+  this.textContent = open ? "Hide filters ▴" : "Filters ▾";
+});
+function setMobileView(detail) {
+  document.body.classList.toggle("mobile-detail", detail);
+  document.getElementById("mobile-trades").setAttribute("aria-pressed", String(!detail));
+  document.getElementById("mobile-details").setAttribute("aria-pressed", String(detail));
+  window.dispatchEvent(new Event("resize"));
+  if (window.matchMedia("(max-width: 700px)").matches) window.scrollTo(0, 0);
+}
+document.getElementById("mobile-trades").addEventListener("click", () => setMobileView(false));
+document.getElementById("mobile-details").addEventListener("click", () => setMobileView(true));
+
+// ─── Per-trade decision replay ─────────────────────────────────────────────
+// A backtest trade opens on /replay at its decision with the state of THIS
+// run: the server re-runs the loaded backtest exactly (same preset, lens,
+// dataset, window, warmup) with the trade's asset traced from the engine's
+// first bar to the trade's close day, checks the traced trade equals this
+// one field for field, and answers with a stable /replay frame link. A
+// cached trace answers at once. On a mismatch nothing opens by itself.
+function decisionReplayable(t) {
+  return !IS_CHARTLESS && source === "backtest" && !!t && !!t.opportunity_id && t.outcome !== "skipped";
+}
+let replayJob = null;  // {trade, id} of the job being polled
+function renderReplayAction(t) {
+  const btn = document.getElementById("replay-decision");
+  const st = document.getElementById("replay-status");
+  if (!btn) return;
+  const ok = decisionReplayable(t);
+  btn.hidden = !ok;
+  btn.disabled = false;
+  btn.onclick = ok ? () => startDecisionReplay(t) : null;
+  if (!replayJob || replayJob.trade !== (t && t.opportunity_id)) { st.hidden = true; st.innerHTML = ""; }
+}
+function replayFmt(v) {
+  if (v == null) return "—";
+  if (typeof v === "number") return Number.isInteger(v) ? String(v) : String(+v.toPrecision(10));
+  return String(v);
+}
+function renderReplayJob(job) {
+  const st = document.getElementById("replay-status");
+  const btn = document.getElementById("replay-decision");
+  st.hidden = false;
+  st.className = "replay-status";
+  const res = job.result || {};
+  if (job.state === "ready" || job.state === "mismatch") {
+    btn.disabled = false;
+    const id = res.identity || {};
+    const at = id.asset_trades || {};
+    const atLine = at.clicked != null
+      ? `${at.identical}/${at.clicked} of this run's ${esc(job.asset)} trades identical in the traced run (${at.traced} traced)` : "";
+    const timing = res.cached ? "cached trace" :
+      `re-run ${res.timings.run_s}s + index ${res.timings.index_s}s`;
+    const size = res.trace_bytes != null ? ` · trace ${(res.trace_bytes / 1e6).toFixed(0)} MB, ${esc(res.trace_from)}..${esc(res.trace_to)}` : "";
+    if (job.state === "ready") {
+      st.classList.add("ok");
+      st.innerHTML = `<b>identical</b>: the traced run's ${esc(job.trade)} equals this trade (entry, stop, tp, fill, times, R) · ${atLine} · ${timing}${size}
+        · <a href="${esc(res.url)}">open /replay at the decision ▸</a>`;
+    } else {
+      st.classList.add("bad");
+      const rows = (id.fields || []).map(f =>
+        `<tr class="${f.ok ? "" : "diff"}"><td>${esc(f.field)}</td><td>${esc(replayFmt(f.clicked))}</td><td>${esc(replayFmt(f.traced))}</td></tr>`).join("");
+      st.innerHTML = `<b>MISMATCH: the traced re-run does NOT reproduce ${esc(job.trade)}.</b> ${esc(id.reason || "")}.
+        The replay would show the state of a different run, so it was not opened. ${atLine}
+        ${rows ? `<table><tr><th>field</th><th>clicked</th><th>traced</th></tr>${rows}</table>` : ""}
+        <a href="${esc(res.url)}">open the traced run anyway (NOT this trade's state) ▸</a>`;
+    }
+    for (const w of job.warnings || []) st.insertAdjacentHTML("beforeend", `<div>⚠ ${esc(w)}</div>`);
+    return;
+  }
+  if (job.state === "error") {
+    btn.disabled = false;
+    st.classList.add("bad");
+    st.innerHTML = `<b>replay decision failed:</b> ${esc(job.error || "unknown error")}`;
+    return;
+  }
+  btn.disabled = true;
+  const eta = (job.eta && (job.eta.run + job.eta.index)) || 60;
+  const pct = Math.min(97, 100 * (job.elapsed || 0) / eta);
+  st.innerHTML = `${esc(job.phase || job.state)} · ${Math.round(job.elapsed || 0)}s of ~${Math.round(eta)}s
+    <div class="bar"><i style="width:${pct.toFixed(0)}%"></i></div>`;
+  for (const w of job.warnings || []) st.insertAdjacentHTML("beforeend", `<div>⚠ ${esc(w)}</div>`);
+}
+async function startDecisionReplay(t) {
+  if (!decisionReplayable(t)) return;
+  const st = document.getElementById("replay-status");
+  replayJob = { trade: t.opportunity_id, id: null };
+  st.hidden = false;
+  st.className = "replay-status";
+  st.textContent = "starting…";
+  let job;
+  try {
+    const resp = await fetch("/api/trade-replay", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ trade: t.opportunity_id, dataset: selectedDataset, run: VizRuns.id }),
+    });
+    job = await resp.json();
+    if (!resp.ok) job = { state: "error", error: job.error || `HTTP ${resp.status}` };
+  } catch (e) { job = { state: "error", error: String(e) }; }
+  const mine = replayJob;
+  mine.id = job.id || null;
+  while (replayJob === mine) {
+    if (selectedTradeParam === mine.trade) renderReplayJob(job);
+    if (job.state === "ready") {
+      // Identity verified: open the decision.
+      if (selectedTradeParam === mine.trade) location.href = job.result.url;
+      return;
+    }
+    if (job.state === "mismatch" || job.state === "error" || !mine.id) return;
+    await new Promise(r => setTimeout(r, 1000));
+    try {
+      const r = await fetch("/api/trade-replay/status?job=" + encodeURIComponent(mine.id));
+      job = await r.json();
+      if (!r.ok) job = { state: "error", error: job.error || `HTTP ${r.status}` };
+    } catch (e) { /* transient: keep polling */ }
+  }
+}
+
+// A re-run replaces the server's one loaded backtest and renumbers its
+// opportunity ids, but the detail panel (and its Replay-decision button) still
+// holds the trade object from the previous result. Rebind the selection to the
+// new result's row for the same trade (asset + entry time), or drop it if the
+// new result has no such trade, so the replay never asks for a stale id.
+function rebindSelectedTrade() {
+  if (source !== "backtest" || selectedKey === null) return;
+  const t = allTrades.find(x => keyOf(x) === selectedKey);
+  if (t && (t.opportunity_id || keyOf(t)) === selectedTradeParam) return;
+  if (t) { selectTrade(t); return; }
+  selectedKey = null;
+  selectedTradeParam = null;
+  replayJob = null;
+  syncUrl();
+  renderReplayAction(null);
+  const st = document.getElementById("replay-status");
+  if (st) {
+    st.hidden = false;
+    st.className = "replay-status";
+    st.textContent = "the loaded backtest changed and this trade is not in it; pick a trade from the list";
+  }
+}
+
+let selectGen = 0;
 async function selectTrade(t) {
-  // On a phone the chart is the other pane, so picking a trade means going to
-  // it. On desktop both are on screen and the class is inert.
-  setPane("chart");
+  const gen = ++selectGen;
+  document.body.classList.add("has-selected-trade");
+  document.getElementById("mobile-details").disabled = false;
+  if (window.matchMedia("(max-width: 700px)").matches) setMobileView(true);
   selectedKey = keyOf(t);
   selectedTradeParam = t.opportunity_id || keyOf(t);
   urlTradeConsumed = true;
   syncUrl();
   applyFilters();
+
+  // A kind without candles shows its own detail panel instead.
+  if (KIND.detail) { KIND.detail(t); return; }
 
   document.getElementById("chart-title").textContent =
     `${t.asset} ${t.direction.toUpperCase()}`;
@@ -1890,6 +2691,7 @@ async function selectTrade(t) {
     t.flag === "untracked_close"
       ? `⚠ UNTRACKED CLOSE — ${t.flag_detail || "bot force-flattened an unowned position"}`
       : "",
+    t.flag === "manual_close" ? `✋ MANUAL CLOSE — ${t.flag_detail || "exited by hand, not by the bot"}` : "",
     t.flag === "recovered"
       ? `RECOVERED — ${t.flag_detail || "bot re-adopted an untracked bracketed position"}`
       : "",
@@ -1909,22 +2711,32 @@ async function selectTrade(t) {
     });
     metaEl.appendChild(idEl);
   }
+  renderReplayAction(t);
 
   ensureChart();
   clearOverlays();
 
+  // The first load starts an hour before the earliest thing to draw: the
+  // entry, or the first step the strategy saved with the trade.
+  const firstStep = stepsStart(stepShapes(t.steps, { t0: t.entry_epoch, t1: t.exit_epoch }), t.entry_epoch);
+  const padMin = 60 + (firstStep != null && firstStep < t.entry_epoch
+    ? Math.ceil((t.entry_epoch - firstStep) / 60) : 0);
   const params = new URLSearchParams({
     asset: t.asset,
     entry: t.entry_epoch,
-    pad_minutes: "60",
+    pad_minutes: String(padMin),
     source: source,
   });
   if (t.exit_epoch) params.set("exit", t.exit_epoch);
+  if (useRuns()) params.set("run", VizRuns.id);
   // Backtest charts render the exact (possibly donor-scaled) series the trade was
   // generated on: the server reads the source map embedded in the backtest JSON
   // sidecar by asset, so no client-side override is needed here.
   const resp = await fetch("/api/chart?" + params.toString());
   const data = await resp.json();
+  // A later click owns the chart now; drawing this trade's levels on top of it
+  // left a stale trade's lines on the new chart.
+  if (gen !== selectGen) return;
   if (!data.candles || !data.candles.length) {
     document.getElementById("chart").innerHTML =
       `<div class="empty">No candle data for ${t.asset} in this range.</div>`;
@@ -1933,61 +2745,31 @@ async function selectTrade(t) {
     return;
   }
   loadedCandles = data.candles.slice();
+  pendingCandles = [];
   loadCtx = { asset: t.asset, source: source };
   loadGen++;
   loadingLeft = false;
   loadingRight = false;
   candleSeries.setData(loadedCandles);
+  if (tradeOverlay) tradeOverlay.setBars(loadedCandles);
   ensureLazyLoad();
 
   // The line marks where the entry limit was PLACED (strategy intent, from
   // the jsonl log); the dot below marks where the fill actually landed. They
-  // differ when the watchdog chased a skipped resting limit.
+  // differ when a skipped resting limit was chased.
   // Bit-exact inequality flagged 1-ULP float noise (e.g. 80.27 vs
   // 80.27000000000001) as a chase; compare with a relative epsilon so only a
   // real price gap between the placed level and the fill counts.
   const chased = t.intended_entry != null &&
     Math.abs(t.intended_entry - t.entry_price) >
       1e-6 * Math.max(1, Math.abs(t.intended_entry));
-  priceLines.push(candleSeries.createPriceLine({
-    price: t.intended_entry != null ? t.intended_entry : t.entry_price,
-    color: "#58a6ff",
-    lineWidth: 1,
-    lineStyle: LightweightCharts.LineStyle.Dashed,
-    axisLabelVisible: true,
-    title: "entry",
-  }));
-  if (t.exit_price != null) {
-    priceLines.push(candleSeries.createPriceLine({
-      price: t.exit_price,
-      color: "#ebe9e2",
-      lineWidth: 1,
-      lineStyle: LightweightCharts.LineStyle.Dashed,
-      axisLabelVisible: true,
-      title: "exit",
-    }));
-  }
-  // Strategy SL/TP from the bot's structured log (jsonl), when available.
-  if (t.stop_price != null) {
-    priceLines.push(candleSeries.createPriceLine({
-      price: t.stop_price,
-      color: "#ff5d52",
-      lineWidth: 1,
-      lineStyle: LightweightCharts.LineStyle.Dotted,
-      axisLabelVisible: true,
-      title: "stop",
-    }));
-  }
-  if (t.tp_price != null) {
-    priceLines.push(candleSeries.createPriceLine({
-      price: t.tp_price,
-      color: "#37d67a",
-      lineWidth: 1,
-      lineStyle: LightweightCharts.LineStyle.Dotted,
-      axisLabelVisible: true,
-      title: "tp",
-    }));
-  }
+  // Entry, stop, target and the steps the strategy saved with the trade,
+  // drawn by steps.js. The entry level is where the limit was placed.
+  tradeOverlay.set({
+    entry: t.intended_entry != null ? t.intended_entry : t.entry_price,
+    stop: t.stop_price, tp: t.tp_price, exit: t.exit_price,
+    t0: t.entry_epoch, t1: t.exit_epoch || null,
+  }, t.steps);
 
   const markers = [];
   const entryBarTime = barTimeFor(t.entry_epoch, data.candles);
@@ -1996,7 +2778,9 @@ async function selectTrade(t) {
     position: t.direction === "long" ? "belowBar" : "aboveBar",
     color: "#58a6ff",
     shape: t.direction === "long" ? "arrowUp" : "arrowDown",
-    text: chased ? `entry ${fmtPrice(t.entry_price)} (chased)` : `entry ${fmtPrice(t.entry_price)}`,
+    // The entry level is named at the right edge; the arrow carries text
+    // only when the fill landed somewhere else.
+    text: chased ? `filled ${fmtPrice(t.entry_price)} (chased)` : "",
   });
   addFillDot(entryBarTime, t.entry_price, "#58a6ff");
   if (t.exit_epoch) {
@@ -2018,111 +2802,67 @@ async function selectTrade(t) {
   chart.timeScale().fitContent();
 }
 
-// ══ Phone panes ═════════════════════════════════════════════════════════
-// Below the CSS breakpoint the trade list and the chart are stacked panes and
-// only one is on screen; `.pane-list` / `.pane-chart` on `.app` picks which,
-// and #mobile-tabs sets it. Every rule keyed off those classes lives inside
-// the media query, so setting them on a desktop viewport changes nothing —
-// which is why this runs unconditionally rather than sniffing a width.
-const appEl = document.querySelector(".app");
-const paneTabs = Array.from(document.querySelectorAll("#mobile-tabs button"));
-
-// The last box the chart was sized to, so the ResizeObserver below cannot
-// bounce between two sizes.
-let chartBox = "";
-
-// Size the chart to its container. Called on every container resize, which on
-// a phone means rotation and the URL bar collapsing as well as a pane switch.
-// A hidden pane measures 0×0 — skip it and re-size when it comes back.
-function fitChart() {
-  if (!chart) return;
-  const c = document.getElementById("chart");
-  const w = c.clientWidth, h = c.clientHeight;
-  if (!w || !h) return;
-  const box = w + "×" + h;
-  if (box === chartBox) return;
-  chartBox = box;
-  chart.resize(w, h);
-}
-
-function setPane(name) {
-  appEl.classList.toggle("pane-list", name === "list");
-  appEl.classList.toggle("pane-chart", name === "chart");
-  paneTabs.forEach(b => b.setAttribute("aria-selected", String(b.dataset.pane === name)));
-  // The chart was last sized while its pane was display:none, i.e. to nothing.
-  // Wait for the layout that this class change causes, then fit.
-  if (name === "chart") requestAnimationFrame(fitChart);
-}
-
-paneTabs.forEach(b => b.addEventListener("click", () => setPane(b.dataset.pane)));
-setPane("list");
-
-// ── Phone: the config panel folds away ──
-// The eight config rows fill the entire first screen at 390px and push the
-// trade list below the fold. On a phone the section header becomes a
-// disclosure and the panel starts closed; the run row, its status and the
-// progress bar stay out of the fold, since those are what you open the page on
-// a phone to look at. At desktop widths the header is inert and the panel is
-// always open — leaving it foldable there would be a change nobody asked for,
-// and leaving it FOLDED there would hide the controls with no way back.
-const cfgSect = document.getElementById("bt-config-sect");
-const cfgWrap = document.getElementById("backtest-config");
-const phoneWidth = window.matchMedia("(max-width: 860px)");
-
-function syncConfigFold() {
-  if (!phoneWidth.matches) cfgWrap.classList.remove("folded");
-  const open = !cfgWrap.classList.contains("folded");
-  cfgSect.setAttribute("aria-expanded", String(open));
-  // Only a tab stop where it actually does something.
-  cfgSect.tabIndex = phoneWidth.matches ? 0 : -1;
-}
-
-function toggleConfigFold() {
-  if (!phoneWidth.matches) return;
-  cfgWrap.classList.toggle("folded");
-  syncConfigFold();
-}
-
-cfgSect.addEventListener("click", toggleConfigFold);
-cfgSect.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleConfigFold(); }
-});
-// Rotating a phone into landscape crosses the breakpoint; re-assert the rule
-// rather than leaving a fold behind on a viewport that has no way to undo it.
-phoneWidth.addEventListener("change", syncConfigFold);
-// A ?bt= link IS a setup — opening one on a phone should show the setup it
-// seeded, not a folded panel hiding it. Every other load starts folded.
-if (phoneWidth.matches && !urlSpec) cfgWrap.classList.add("folded");
-syncConfigFold();
-
-// ── Re-attach on every way back into the page ──
-// A run outlives the tab, so the page has to re-ask whenever it regains the
-// foreground, not only on a cold load: `visibilitychange` covers a phone
-// waking up or a tab being switched back to, and `pageshow` with `persisted`
-// covers iOS Safari restoring the page from the back/forward cache with its
-// timers frozen.
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") resyncBacktest();
-});
-window.addEventListener("pageshow", (e) => { if (e.persisted) resyncBacktest(); });
-
+document.getElementById("only").addEventListener("click", showAllTrades);
 document.getElementById("asset-filter").addEventListener("change", applyFilters);
 document.getElementById("outcome-filter").addEventListener("change", applyFilters);
 document.getElementById("direction-filter").addEventListener("change", applyFilters);
-document.getElementById("refresh-btn").addEventListener("click", () => loadTrades({refresh: true}));
+document.getElementById("status-filter").addEventListener("change", applyFilters);
+document.getElementById("refresh-btn").addEventListener("click", () => {
+  if (KIND.refresh && KIND.refresh()) return;
+  loadTrades({refresh: true});
+});
 document.getElementById("bt-run-btn").addEventListener("click", runBacktest);
+// The three backtest axes share one dropdown: hover an entry for the
+// description its preset file opens with.
+for (const id of ["bt-strategy", "bt-dataset", "bt-fill"]) {
+  describedSelect(document.getElementById(id));
+}
+// The fill-lens note is clamped to two lines; a click shows the rest.
+document.getElementById("bt-caption").addEventListener("click", function () {
+  this.classList.toggle("open");
+});
+
+// If a backtest is already running (started before this page loaded, e.g. a
+// reload mid-run), reattach the progress bar instead of leaving it idle.
+async function reattachBacktest() {
+  if (IS_CHARTLESS || source !== "backtest") return;
+  try {
+    const s = await (await fetch("/api/backtest/status")).json();
+    if (!s.running) return;
+    const btn = document.getElementById("bt-run-btn");
+    const status = document.getElementById("bt-status");
+    setRunBusy(true);
+    status.textContent = "Running…";
+    showBtProgress(true);
+    setBtProgress(s.progress ?? 0, s.eta_seconds, s.elapsed_seconds);
+    const final = await pollBacktest();
+    if (final && final.error) {
+      status.innerHTML = `<span class="stale">Failed: ${final.error.slice(0, 200)}</span>`;
+    } else {
+      await loadTrades();
+    }
+    showBtProgress(false);
+    setRunBusy(false);
+  } catch (e) { console.warn("reattach failed", e); }
+}
 
 initTraderSelect();
+initEnvBadge();
+if (KIND.init) KIND.init();
 initSourceToggle();
+VizRuns.use(useRuns());
 // initSources() populates the axis <option> lists; loadTrades() adopts the
 // sidecar's axes into those pickers. Sequence them — racing the two leaves
 // adoption looking at an empty picker and silently skipping.
-initBacktestDates();
-// resyncBacktest runs last so it reports a finished run's outcome INTO a row
-// the initial load has already written, rather than racing it — and is told so,
-// so it appends to that row instead of loading the same trades again.
-const bootResync = () => resyncBacktest({justLoaded: true});
-initSources().then(loadTrades, loadTrades).then(bootResync, bootResync);
+if (!IS_CHARTLESS) {
+  initBacktestDates();
+  initSources().then(loadTrades, loadTrades);
+} else if (OWN_BT) {
+  OWN_BT.init().then(loadTrades, loadTrades);
+} else {
+  loadTrades();
+}
+reattachBacktest();
 </script>
 </body>
 </html>

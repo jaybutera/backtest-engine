@@ -10,19 +10,24 @@ and a control panel that can launch a run.
 
 Then open the printed URL.
 
-Nothing here talks to a broker, an exchange, or any network service. Both of
-its inputs are files on local disk: the JSON report the engine writes, and the
-parquet candle files that report was produced from. If the report is missing,
-the pages render empty with a hint rather than erroring.
+Nothing here talks to a broker, an exchange, or any network service. Its inputs
+are files on local disk: the JSON report the engine writes and the parquet
+candle files that report was produced from. If the report is missing, the pages
+render empty with a hint rather than erroring.
 
 ## Pages
 
 | Route | What it is |
 |---|---|
-| `/` | Trade list plus chart, for the latest run |
-| `/<run>` | Same page for a named run (see "Multiple runs") |
-| `/equity` | Cumulative P&L in R, or a dollar curve when the strategy compounds |
+| `/` | Trade list plus chart |
+| `/equity` | Cumulative P&L in R, or a dollar curve when the run was sized through an account |
+| `/durability` | How much of the result could be luck: trading days redrawn at random, per year and per part of the date split |
+| `/replay` | One trade's decision, bar by bar, from the engine's decision trace |
 | `/exhibit` | A self-contained chart permalink: markers travel in the URL |
+
+The first three show the last run, or a saved one with `?run=<id>` (see "Saved
+runs"). A selected trade, the filters and the setup in the panel are in the URL,
+so a link opens on the same thing.
 
 `/exhibit` is the citation target. Every marker, level and label is encoded in
 the query string, so a link to one trade renders from the URL alone and stays
@@ -145,18 +150,31 @@ names resolve case-insensitively, matching the engine's loader:
 Timestamps are naive UTC. A file missing any required column is skipped rather
 than raising, since a run can splice several stems and only some need to exist.
 
-## Multiple runs
+## Saved runs
 
-The default page reads `data/backtest_trades.json`, or whatever `BT_JSON`
-points at. Any file named `data/backtest_trades.<name>.json` becomes a second
-run, served at `/<name>` and listed in the run picker. Keeping a comparison
-around is one copy:
+With a run store the pages also list earlier runs. The store is a directory,
+`BT_RUNS_DIR` (default `data/runs`), with one `<id>/record.json` and
+`<id>/trades.json` per run. The job server (`scripts/jobs.py`) runs the queue
+that fills it. With `JOBS_URL` pointing at it, the page lists what is queued,
+running and finished there, and its own Run button submits to the same queue.
+Without it, the viz runs the engine itself and shows the last run.
 
-    cp data/backtest_trades.json data/backtest_trades.baseline.json
+`split.toml` in the strategies tree may hold `[design]`, `[validation]` and
+`[holdout]` tables with `from` and `to` dates. A preset without dates of its own
+then runs over design, and a run that touches the other two is counted.
 
-Discovery happens per request, so a file dropped in while the server is up
-appears on the next reload. `.meta.json` and `.seg<N>.json` are the server's
-own side-files and never show as runs.
+## Your own strategies
+
+`BT_STRATEGIES_DIR` points at a tree of your own:
+
+    <root>/_picker.toml       optional: which presets the dropdown lists, in order
+    <root>/<name>/*.toml      strategy presets, one directory per strategy
+    <root>/fill/*.toml        fill lenses
+    <root>/datasets/*.toml    dataset presets
+    <root>/<name>/debugger/   optional: the strategy's decision diagram for /replay
+
+It takes the place of the demos in `config/`. Without the variable, a checkout
+in `config/strategy/private` does the same.
 
 ## Running a backtest from the page
 
@@ -201,103 +219,35 @@ after that depends on the caller staying connected, so closing the tab, locking
 the phone or dropping off wifi cannot interrupt a run — and a page that comes
 back re-attaches by asking `/api/backtest/status` what is going on.
 
-State lives in two places, and the second is what makes it durable:
-
-* in memory on the server, and
-* mirrored to `<report-stem>.run.json` next to the sidecar, rewritten on every
-  state change (launch, each segment, outcome).
-
-`.run.json` describes the RUN — progress, pid, outcome — from the moment it is
-launched. `.meta.json` beside it describes the RESULT and is written only on
-success. `<report-stem>.run.log` holds the run's stderr, truncated at the start
-of each run. None of them is committed; `data/` is ignored.
-
-A run does not write the report itself. `BT_JSON` points the engine at
-`<report-stem>.run-<run_id>.json`, and that file is moved into place only once
-the run has succeeded — a rename within one directory, so a page reading the
-report gets either the previous result or this one, never the half-written file
-the engine is still filling in. It also makes authorship provable: a sidecar at
-the published path could have been written by anything, `scripts/backtest.sh`
-run by hand while the server was down most of all, and reconciling an orphan by
-asking whether the report is newer than the run would then label a manual run's
-numbers with the dead run's axes and uid. A file only that run's `BT_JSON`
-names cannot be confused for one. The staged file is parsed before it is
-published — the engine writes it with a plain `std::fs::write`, so a process
-killed partway through leaves truncated JSON, and its mere existence is all the
-orphan path has to go on. A run that ends any way but `done` takes its staged
-file with it, since the name carries the run id and a leftover would otherwise
-accumulate.
-
-The consequence to know about: a run orphaned by a server that never comes back
-leaves its result staged rather than published, until a server does come back
-and settles it.
-
-Three things, together, are what let the run outlive the server. Any one of
-them missing kills it:
-
-* **`start_new_session=True`** — so a Ctrl-C or SIGTERM aimed at the server's
-  process group does not reach the child.
-* **a plain `subprocess.Popen`, not an asyncio child** — when the loop shuts
-  down, asyncio finalizes the child's transport, and
-  `BaseSubprocessTransport.close()` **SIGKILLs a child that is still running**.
-  That kill comes from us, so a new session is no defense against it. Exit is
-  awaited by polling `poll()`, which owns nothing and so kills nothing.
-* **stderr to a file, not a pipe** — a pipe's only reader is the server. Once
-  the server is gone the read end closes, and the engine logs progress to
-  stderr for the whole run, so the orphan would panic on its next line (Rust
-  ignores SIGPIPE, so the write raises rather than being dropped). A file has
-  no reader to lose. It is also a tighter memory bound than the pipe it
-  replaced, which buffered a whole run's stderr in the server.
-
-On startup the server reconciles whatever `.run.json` says was in flight:
-
-| Found | Reported as |
-|---|---|
-| pid alive, single segment | `running`, `adopted: true` — watched to completion, then settled below |
-| pid alive, stitched run | held until it exits, then `interrupted` — the later segments and the merge were the dead server's job |
-| pid gone, staged result parses | `done` — a run that finished while nothing was watching is still a result: it is published now, and gets its `.meta.json` |
-| pid gone, nothing staged or it is truncated | `interrupted` |
-
-The last two rows are the same decision whichever path reaches them, which is
-why both go through `_settle_orphan_run`: there is no exit code to read for a
-process we did not fork, so "did it produce a result?" is answered by whether
-the run's own staged file is there. A record from before staging existed (no
-`staged` marker) falls back to comparing the report's mtime against the run's
-start, which is a guess — that is what staging replaced.
-
-`status` is one of `idle` / `running` / `done` / `error` / `interrupted`.
-`interrupted` exists so half a run is never mistaken for a result, and never
-silently mistaken for nothing having happened. A finished run stays reportable
-for 24h (`RUN_RESULT_TTL_SECONDS`), so a phone that slept through a long run
-still gets its outcome on return.
-
-`run_id` is the handle. A page stores the id of the run it launched, which is
-how it tells "the run I started finished while I was away" from a run started
-on another device — the latter it attaches to and labels as such. Launching
-while a run is in flight returns `409` carrying that run's id, so the second
-page attaches instead of reporting a failure nobody caused. The refused page
-does not adopt that id as its own — a run it did not start is labeled as
-somebody else's for as long as it watches it.
-
-A refusal can also arrive while the launch that beat it is still validating,
-before that launch has seeded a record. The 409 then carries `pending: true`
-and no id, because the record that exists at that moment belongs to the
-PREVIOUS run and naming it would send the page off to attach to an old result.
-The page waits a few seconds for the real run to appear instead, and falls
-through to "press Run again" if the launch that beat it turns out to fail its
-own validation.
+A run also outlives the server. Its record is kept in `<report>.run.json`, its
+stderr goes to `<report>.run.log`, and it runs in its own session as a plain
+child process, so neither a signal to the server nor the event loop closing
+stops it. It writes its report to `<report>.run-<id>.json`, which is moved into
+place only once the run has succeeded. A server that starts and finds an
+unfinished record waits for the process if it is still alive, then publishes the
+report if it is whole. A run stitched from several segments cannot be finished
+by another server and is reported as failed.
 
 ## API
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/runs` | Discovered runs, in picker order |
-| `GET /api/trades` | A run's trades, its `compound` block, `sources`, and the axes that produced it |
+| `GET /api/runs` | Saved runs, projects and the job queue |
+| `GET /api/trades` | A run's trades, its account or `compound` block, `sources`, and the axes that produced it |
 | `GET /api/chart` | Candles for one trade's window |
 | `GET /api/sources` | Strategy, fill and dataset presets with descriptions |
+| `GET /api/durability` | The resampled statistics of a run |
+| `GET /api/trace/*` | Reads over a decision trace |
 | `GET /api/backtest/range` | Date range the selected axes can cover |
-| `POST /api/backtest/run` | Launch a run; returns immediately with a `run_id` and an ETA, or `409` naming the run already in flight |
-| `GET /api/backtest/status` | `status`, progress, `run_id`, and the last run's axes — this is the re-attach endpoint |
+| `POST /api/backtest/run` | Launch a run; returns immediately with an ETA, or `409` when one is in flight |
+| `GET /api/backtest/status` | Progress, and the last run's axes; also how a page re-attaches |
 
-`/api/traders` is an alias of `/api/runs`, kept because the frontend still asks
-for it by that name.
+## Building on it
+
+A project with accounts of its own installs this package and subclasses
+`viz.server.VizServer`. `viz/settings.py` holds what a deployment sets (call
+`configure()` before importing `viz.server`). The hooks are the methods at the
+top of the class: `_accounts` lists the accounts, `_live_trades` answers for one,
+`_more_routes` adds endpoints, and `page_scripts` names scripts that register how
+an account kind is drawn (`window.VizKinds` in `dashboard.html`). Without
+accounts there is no Live side on any page.

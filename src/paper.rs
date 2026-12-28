@@ -197,7 +197,7 @@ pub struct PaperTrader {
     /// asset. Empty = single-feed (the ordinary case), and every code path
     /// below behaves exactly as before.
     ///
-    /// When present the run models the live Tradovate mirror: the strategy
+    /// When present the run models a live futures mirror: the strategy
     /// decides on the decision feed (HL), and at the moment a decision fills
     /// the trade is re-anchored onto the execution feed (CME) — a market
     /// order at the execution venue's price, with the stop/target carried

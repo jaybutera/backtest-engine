@@ -673,12 +673,10 @@ at a private repo of your own:
 
     git clone <your-private-strategy-repo> config/strategy/private
 
-The strategy picker walks that tree recursively, so presets keep whatever
-directory structure the private repo gives them and are named by their
-relative path. Sibling `fill/`, `datasets/` and `tools/` directories in such a
-repo are left off the strategy axis; underscore-prefixed files stay hidden as
-they do anywhere else. Nothing about the layout is required: with no private
-checkout the directory simply does not exist and only the demos are listed.
+Presets sit one directory per strategy, with sibling `fill/` and `datasets/`
+directories for the other two axes; underscore-prefixed files stay hidden. Such
+a tree takes the place of the demos. It can also live anywhere else, named by
+`BT_STRATEGIES_DIR`; `viz/README.md` has the layout.
 
 Keeping it a separate checkout rather than a submodule is deliberate. A
 submodule entry would put a private URL in this repo's history and make

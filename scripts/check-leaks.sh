@@ -34,8 +34,8 @@ report() {
     local hits
     hits=$(grep -rniE "$pattern" \
         --include='*.rs' --include='*.toml' --include='*.py' \
-        --include='*.html' --include='*.css' --include='*.sh' \
-        --include='*.md' --include='*.json' --include='*.yml' \
+        --include='*.html' --include='*.js' --include='*.css' --include='*.sh' \
+        --include='*.md' --include='*.json' --include='*.jsonl' --include='*.yml' \
         --exclude-dir=target --exclude-dir=.git --exclude-dir=.venv \
         --exclude-dir=__pycache__ --exclude-dir=data --exclude-dir=private \
         --exclude='check-leaks.sh' \

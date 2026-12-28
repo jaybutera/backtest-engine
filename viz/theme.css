@@ -1,6 +1,6 @@
 /* ════════════════════════════════════════════════════════════════════════
-   Theme A — 端末 TERMINAL: flat, boxy, CJK internet-native, high-contrast.
-   Shared stylesheet for every page (served at /theme.css).
+   Theme A — TERMINAL: flat, boxy, high-contrast.
+   Shared stylesheet for every trade-viz page (served at /theme.css).
    Zero radius. Hard 1px lines. Mono everywhere. Inverted-video states.
    One accent: shu (seal-vermilion) red — spent ONLY on UI state.
    Win/loss are semantic and separate from the accent.
@@ -15,6 +15,7 @@
   --shu: #e8452f;         /* single accent — seal red */
   --win: #37d67a;
   --loss: #ff5d52;
+  --skip: #e0a032;        /* skipped message: amber, distinct from win/loss and the seal red */
   --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
@@ -25,48 +26,96 @@ body {
   font-family: var(--mono);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  /* Safari otherwise inflates text on rotation, which silently widens a
-     layout that fit the portrait viewport a moment earlier. */
-  -webkit-text-size-adjust: 100%;
 }
 
-/* ── Header ─────────────────────────────────────────────────────────── */
-.hdr {
-  display: flex; align-items: stretch; justify-content: space-between;
+/* ── Top bar: identical on every page ───────────────────────────────────
+   Left to right: app name, the page tabs, what the page is showing, the stake
+   badge, and (right edge) the Live / Backtest source. Nothing else goes here:
+   an action belongs beside the thing it acts on. */
+.topbar {
+  display: flex; align-items: stretch; flex: none; min-height: 36px;
   border-bottom: 1px solid var(--line-hard);
 }
-.hdr .title { padding: 10px 12px; min-width: 0; }
-.hdr h1 {
-  margin: 0; font-size: 13px; font-weight: 700; letter-spacing: .08em;
-  display: inline;
+.topbar .brand {
+  display: flex; align-items: center; padding: 0 14px;
+  font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+  color: var(--ink); text-decoration: none; white-space: nowrap;
+  border-right: 1px solid var(--line);
 }
-.hdr h1 .cjk { color: var(--shu); font-weight: 400; margin-left: 6px; }
-.hdr nav { display: flex; }
-.hdr nav a, .hdr nav button {
-  display: flex; align-items: center;
-  border: 0; border-left: 1px solid var(--line);
-  background: none; color: var(--dim);
+.topbar .pages { display: flex; }
+.topbar .pages a {
+  display: flex; align-items: center; padding: 0 14px;
+  font-size: 10px; letter-spacing: .14em; text-transform: uppercase;
+  color: var(--dim); text-decoration: none; white-space: nowrap;
+  border-right: 1px solid var(--line);
+}
+.topbar .pages a:hover { color: var(--ink); }
+.topbar .pages a[aria-current="page"] {
+  color: var(--ink); font-weight: 700; box-shadow: inset 0 -2px 0 var(--shu);
+}
+.topbar .ctx {
+  align-self: center; padding: 0 12px; min-width: 0;
+  color: var(--dim); font-size: 11px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.topbar .ctx:empty { display: none; }
+.topbar .tools { display: flex; margin-left: auto; }
+.topbar .tools button {
+  border: 0; border-left: 1px solid var(--line); background: none; color: var(--dim);
   font: inherit; font-size: 10px; letter-spacing: .12em; text-transform: uppercase;
-  padding: 0 12px; cursor: pointer; text-decoration: none; white-space: nowrap;
+  padding: 0 12px; cursor: pointer; white-space: nowrap;
 }
-.hdr nav button:disabled { opacity: .5; cursor: default; }
+.topbar .tools button:hover { color: var(--ink); }
+.topbar .tools button.on { background: var(--ink); color: var(--bg); }
+/* What is at stake on the account this page shows. Real money is the one loud
+   state (filled seal red); demo and paper are outlined and dim, so the eye can
+   tell the two apart without reading the label. */
+.env-badge {
+  align-self: center; margin: 0 12px; padding: 1px 6px;
+  border: 1px solid var(--line-hard); color: var(--dim);
+  font-size: 9px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase;
+  white-space: nowrap;
+}
+.env-badge[hidden] { display: none; }
+.env-live .env-badge { background: var(--shu); border-color: var(--shu); color: #fff; }
+/* A real-money page must not pass for a demo one at a glance: a seal-red rule across the
+   top of the whole page, on top of the filled badge. */
+body.env-live { box-shadow: inset 0 4px 0 var(--shu); }
 
-/* ── Run picker (options come from the registry) ────────────────────── */
-/* One sidebar row: small label + a dropdown of the runs found on disk. */
+/* Small square action beside the thing it acts on (reload a list, etc). */
+.iconbtn {
+  flex: none; width: 24px; height: 20px; padding: 0;
+  border: 1px solid var(--line); background: none; color: var(--dim);
+  font: inherit; font-size: 12px; line-height: 1; cursor: pointer;
+}
+.iconbtn:hover { color: var(--ink); border-color: var(--ink); }
+.iconbtn:disabled { opacity: .5; cursor: progress; }
+
+/* ── Live-strat picker (options come from the registry) ─────────────── */
+/* One sidebar row: small label + dropdown of the deployed strats. Hidden in
+   backtest mode (backtests aren't per-account). Unconfigured = disabled option. */
 .trader-row {
   display: flex; align-items: center; gap: 8px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--line);
 }
 .trader-row label {
+  flex: none; width: 72px;
   font-size: 9px; letter-spacing: .16em; text-transform: uppercase; color: var(--dim);
   white-space: nowrap;
 }
 .trader-row select { flex: 1; width: auto; }
-/* Axes label under the page title: the run's canonical UID
-   (strategy×fill×dataset@from..to) as a click-to-copy chip. */
+/* Account equity of the selected bot (filled by /api/balance; empty when N/A). */
+.trader-row #trader-balance {
+  font-variant-numeric: tabular-nums; color: var(--ink);
+  font-size: 12px; white-space: nowrap;
+}
+
+/* The loaded result's canonical UID (strategy×fill×dataset@from..to) as a
+   click-to-copy chip, on its own line under the run button. */
 .bt-axes-label {
-  font-size: 10px; color: var(--dim); margin-top: 3px; letter-spacing: .03em;
+  padding: 5px 12px; border-bottom: 1px solid var(--line);
+  font-size: 10px; color: var(--dim); letter-spacing: .03em;
   font-variant-numeric: tabular-nums;
 }
 .bt-axes-label:empty { display: none; }
@@ -78,46 +127,65 @@ body {
      in the narrow sidebar instead of ellipsizing the dataset/date tail. */
   word-break: break-all;
 }
+.bt-uid:hover { color: var(--shu); border-bottom-color: var(--shu); }
 /* Brief post-copy confirmation, toggled by the click handler. */
 .bt-uid.copied { color: var(--win); border-bottom-color: var(--win); }
 .bt-uid.copied::after { content: " copied"; font-size: 9px; letter-spacing: .1em; }
 
-/* ── Segmented control — boxy segments ──────────────────────────────── */
-.seg2 { display: flex; border-bottom: 1px solid var(--line); }
-.seg2 .seg {
-  flex: 1; text-align: center; padding: 7px 0;
-  font-size: 10px; letter-spacing: .18em; text-transform: uppercase;
+/* ── Source toggle (Live / Backtest): right edge of the top bar ─────── */
+.source-toggle { display: flex; margin-left: auto; }
+.no-live .source-toggle { display: none; }
+.source-toggle .seg {
+  display: flex; align-items: center; padding: 0 16px;
+  border: 0; border-left: 1px solid var(--line); background: none;
+  font: inherit; font-size: 10px; letter-spacing: .18em; text-transform: uppercase;
   color: var(--dim); cursor: pointer;
 }
-.seg2 .seg + .seg { border-left: 1px solid var(--line); }
-.seg2 .seg.active { background: var(--shu); color: #fff; font-weight: 700; }
+.source-toggle .seg.active { background: var(--shu); color: #fff; font-weight: 700; }
+.source-toggle .seg:not(.active):hover { color: var(--ink); }
+.tools + .source-toggle { margin-left: 0; }
 
-/* ── Section header: label + CJK stamp + rule filling remaining width ─ */
+/* ── Section header: label + rule filling the remaining width ───────── */
 .sect {
   display: flex; align-items: center; gap: 8px;
   padding: 6px 12px 5px;
   border-bottom: 1px solid var(--line);
   font-size: 9px; letter-spacing: .22em; text-transform: uppercase; color: var(--dim);
 }
-.sect .cjk { letter-spacing: .1em; color: var(--shu); }
 .sect b { color: var(--ink); font-weight: 600; }
 .sect .win { color: var(--win); }
 .sect .loss { color: var(--loss); }
 .sect::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+/* A section header that carries an action: the rule is dropped so the action
+   sits on the right edge. */
+.sect.has-action::after { content: none; }
+.sect.has-action { letter-spacing: .12em; }
+.sect.has-action > :first-child { flex: 1; min-width: 0; }
 
-/* ── Backtest controls: label grid ──────────────────────────────────── */
+/* ── Backtest setup: one field per row, label left ──────────────────── */
 .grid {
-  display: grid; grid-template-columns: 78px 1fr 78px 1fr;
-  gap: 6px 8px; padding: 10px 12px;
-  border-bottom: 1px solid var(--line);
+  display: grid; grid-template-columns: 72px minmax(0, 1fr);
+  gap: 7px 8px; padding: 10px 12px;
   align-items: center;
 }
 .grid.hidden { display: none; }
-.grid label {
+.grid > label:not(.check) {
   font-size: 9px; letter-spacing: .16em; text-transform: uppercase; color: var(--dim);
 }
-.grid .full { grid-column: 2 / -1; }
-.grid .span { grid-column: 1 / -1; }
+/* A control or note that belongs to the field above it sits in the control
+   column with no label of its own. */
+.grid .sub { grid-column: 2; margin-top: -3px; }
+.grid .dates { display: flex; align-items: center; gap: 6px; color: var(--dim); }
+.grid .dates input { flex: 1; min-width: 0; }
+.grid .hint { font-size: 10px; line-height: 1.4; color: var(--dim); }
+.grid .hint:empty { display: none; }
+/* The fill-lens description runs long: two lines, click for the rest. */
+.grid .hint.clamp {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; cursor: pointer;
+}
+.grid .hint.clamp:empty { display: none; }
+.grid .hint.clamp.open { display: block; }
 
 input[type=date], select {
   width: 100%; height: 26px;
@@ -131,60 +199,96 @@ input[type=date]:disabled {
   background: repeating-linear-gradient(-45deg, transparent 0 5px, #1a1a1c 5px 6px);
 }
 
-/* Boxy max-history toggle: hidden checkbox + styled box (□ / ■). */
-.switch {
-  display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none;
+/* A dropdown that explains its entries (describedSelect): the native select
+   is kept as the value holder and hidden; a button and a list stand in for it,
+   and the entry under the pointer is described below the list. */
+.pick { position: relative; min-width: 0; }
+.pick .pick-native { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.pick-btn {
+  display: block; width: 100%; height: 26px; padding: 0 22px 0 6px; text-align: left;
+  background: var(--bg); border: 1px solid var(--line); color: var(--ink);
+  font: inherit; font-size: 11px; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.switch input { position: absolute; opacity: 0; }
-.switch .box {
-  border: 1px solid var(--line-hard);
-  font-size: 9px; letter-spacing: .16em; text-transform: uppercase;
-  padding: 4px 10px; color: var(--dim); text-align: center; white-space: nowrap;
+.pick-btn::after {
+  content: ""; position: absolute; right: 8px; top: 9px;
+  width: 5px; height: 5px; border-right: 1.5px solid var(--ink); border-bottom: 1.5px solid var(--ink);
+  transform: rotate(45deg);
 }
-.switch .box::before { content: "\2610 "; }  /* □ */
-.switch input:checked + .box {
-  background: var(--ink); color: var(--bg); border-color: var(--ink); font-weight: 700;
+.pick-btn:disabled { color: var(--dim); border-style: dashed; cursor: not-allowed; }
+.pick-btn:focus-visible, .pick-btn[aria-expanded="true"] { outline: none; border-color: var(--shu); }
+.pick-menu {
+  position: absolute; z-index: 30; left: 0; right: 0; top: 100%; margin-top: -1px;
+  background: var(--bg); border: 1px solid var(--shu);
+  box-shadow: 0 8px 24px rgba(0,0,0,.6);
 }
-.switch input:checked + .box::before { content: "\25A0 "; }  /* ■ */
-.switch input:focus-visible + .box { outline: 2px solid var(--shu); outline-offset: 1px; }
-.switch .why { font-size: 9px; color: var(--dim); letter-spacing: .05em; }
-/* Shown only while the selected strategy constrains the dataset axis. Needs the
-   `.switch` qualifier to beat that rule's `display: inline-flex`. */
-.switch.hidden { display: none; }
+.pick-menu[hidden] { display: none; }
+.pick-row { padding: 6px 8px; font-size: 11px; cursor: pointer; }
+.pick-group { padding: 8px 8px 3px; font-size: 9px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); border-top: 1px solid var(--line); margin-top: 2px; }
+.pick-row.selected::after { content: " ●"; color: var(--shu); font-size: 8px; vertical-align: 1px; }
+.pick-row.active { background: var(--ink); color: var(--bg); }
+.pick-row.disabled { color: var(--dim); cursor: not-allowed; text-decoration: line-through; }
+.pick-row.disabled.active { background: none; color: var(--dim); }
+.pick-desc {
+  min-height: 62px; padding: 8px; border-top: 1px solid var(--line);
+  font-size: 10px; line-height: 1.45; color: var(--dim);
+}
+
+/* An option: a real checkbox, its name, and a dim note saying what it does. */
+.check {
+  display: flex; align-items: baseline; gap: 6px; cursor: pointer; user-select: none;
+  font-size: 11px; color: var(--ink); min-width: 0;
+}
+.check.hidden { display: none; }
+.check input { flex: none; margin: 0; accent-color: var(--shu); position: relative; top: 2px; }
+.check .name { white-space: nowrap; }
+.check .why { font-size: 10px; color: var(--dim); min-width: 0; }
 
 /* Assets row value in the grid. */
-.grid .assets-val { font-size: 10px; color: var(--dim); }
+.grid .assets-val { font-size: 11px; color: var(--ink); }
+.assets-val { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+/* One asset of the run; click switches it off for the next run. */
+.asset-chip {
+  font: inherit; font-size: 11px; color: var(--ink); background: none;
+  border: 1px solid var(--line-hard); border-radius: 2px;
+  padding: 1px 6px; cursor: pointer;
+}
+.asset-chip:hover { border-color: var(--shu); }
+.asset-chip.off { color: var(--dim); border-color: var(--line); text-decoration: line-through; }
 
-/* ── Run row ─────────────────────────────────────────────────────────── */
-.runrow { display: flex; border-bottom: 1px solid var(--line); }
+/* ── Run row: the one primary action, then what the last run was ────── */
+.runrow {
+  display: flex; align-items: center; gap: 10px; padding: 0 12px 10px;
+  border-bottom: 1px solid var(--line);
+}
 .runrow.hidden { display: none; }
 .run {
-  flex: 1; background: none; border: 0; color: var(--shu);
-  font: inherit; font-size: 11px; font-weight: 700; letter-spacing: .22em; text-transform: uppercase;
-  padding: 9px 0; cursor: pointer;
+  flex: none; background: var(--shu); border: 1px solid var(--shu); color: #fff;
+  font: inherit; font-size: 10px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase;
+  height: 26px; padding: 0 14px; cursor: pointer;
 }
+.run:hover { background: none; color: var(--shu); }
 .run:disabled { opacity: .55; cursor: default; }
-.runmeta {
-  display: flex; align-items: center; padding: 0 12px;
-  border-left: 1px solid var(--line); color: var(--dim); font-size: 10px;
-  /* This line carries failure text as well as "Last run: 3m ago". Let it
-     wrap inside the panel rather than widen it. */
-  min-width: 0; overflow-wrap: anywhere;
+.run:disabled:hover { background: var(--shu); color: #fff; }
+/* A run in flight: the button turns to an outline with a spinner. */
+.run.busy, .run.busy:hover {
+  display: inline-flex; align-items: center; gap: 8px;
+  opacity: 1; background: none; color: var(--shu); cursor: progress;
 }
-/* Quiet status text — "no backtest yet", a failure line, an aside on an
-   outcome. Used by every page's run status, not just the sidebar's. */
-.stale { color: var(--dim); }
+.run.busy::before {
+  content: ""; width: 9px; height: 9px; flex: none;
+  border: 2px solid var(--shu); border-right-color: transparent; border-radius: 50%;
+  animation: run-spin .7s linear infinite;
+}
+@keyframes run-spin { to { transform: rotate(360deg); } }
+.runmeta { color: var(--dim); font-size: 10px; line-height: 1.4; min-width: 0; }
+.runmeta .stale { color: var(--dim); }
 
 /* Full-width warning / caption lines under the run row. */
 .warnline {
   padding: 6px 12px; border-bottom: 1px solid var(--line);
   color: var(--loss); font-size: 10px; letter-spacing: .03em; font-weight: 600;
 }
-.captionline {
-  padding: 5px 12px; border-bottom: 1px solid var(--line);
-  color: var(--dim); font-size: 10px; line-height: 1.4;
-}
-.captionline:empty { display: none; }
 
 /* ── Progress bar: square track, 1px border, --shu fill, shimmer ────── */
 .bt-progress {
@@ -220,6 +324,9 @@ input[type=date]:disabled {
   border-bottom: 1px solid var(--line);
 }
 
+.only { display: block; width: 100%; padding: 7px 12px; border: 0; border-bottom: 1px solid var(--line); background: #17171a; color: var(--ink); font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
+.only[hidden] { display: none; }
+
 /* ── Trades list ─────────────────────────────────────────────────────── */
 .trade-list { flex: 1; overflow-y: auto; }
 .trade {
@@ -228,8 +335,8 @@ input[type=date]:disabled {
   padding: 7px 12px 7px 0; cursor: pointer;
   border-bottom: 1px solid #1b1b1d;
 }
-/* Rows carrying an extra tag between dir and when need one more column;
-   without it the tag pushes pnl off-grid. */
+/* Rows of an account that copies traders carry a trader tag between dir and when,
+   so they need one extra column; without it the tag pushes pnl off-grid. */
 .trade.has-trader {
   grid-template-columns: 3px 92px 46px auto 1fr 74px;
 }
@@ -239,12 +346,14 @@ input[type=date]:disabled {
   border: 1px solid var(--line-hard); padding: 2px 6px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 96px;
 }
-/* Attribution the manage-log join couldn't prove — inferred from nearby ticks
+.trade:hover .trader-tag { color: inherit; border-color: currentColor; }
+/* Attribution no log proves — inferred from nearby events
    and prefixed "≈" in the markup. Dashed border so it reads as a guess. */
 .trade .trader-tag.inferred { border-style: dashed; opacity: .8; }
 .tv-detail .inferred .kd-note { color: var(--dim); font-size: 10px; }
 /* Trade took less than the configured risk (margin clamp / partial fill). */
 .trade .risk-cut { color: var(--shu); font-size: 10px; letter-spacing: .04em; }
+.trade:hover .risk-cut { color: inherit; }
 /* Untracked-position reconcile markers: a force-closed unowned position
    (bug fingerprint — loud) or a re-adopted bracketed one (informational). */
 .trade .flag-tag {
@@ -253,7 +362,28 @@ input[type=date]:disabled {
 }
 .trade .flag-tag.untracked_close { color: var(--loss); }
 .trade .flag-tag.recovered { color: var(--dim); }
+.trade .flag-tag.manual_close { color: var(--warn, #d29922); }
+.kd-v .flag-tag.manual_close { color: #d29922; font-weight: 600; }
+.trade:hover .flag-tag { color: inherit; }
+/* Does OUR account hold this position, or does only the book believe it?
+   A BOOK-ONLY row is one the copied trader has and we do not: its open order
+   died or never reached the broker. Its P&L is paper, so the badge is loud and
+   the money is struck through. */
+.trade .paper-tag {
+  font-size: 9px; letter-spacing: .08em; padding: 1px 5px;
+  border: 1px solid currentColor; white-space: nowrap; color: var(--shu);
+}
+.trade .paper-tag.working { color: var(--dim); }
+.trade:hover .paper-tag { color: inherit; }
+/* Paper dollars never take a win/loss colour — that is the whole point. */
+.trade .pnl.paper { color: var(--dim); text-decoration: line-through; opacity: .75; }
+.trade:hover .pnl.paper { color: inherit; }
+.tv-detail .kd-paper { color: var(--shu); }
+.tv-detail .kd-real { color: var(--win); }
+
 .trade .asset { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trade:hover { background: var(--ink); color: var(--bg); }
+.trade:hover .when, .trade:hover .dir, .trade:hover .detail { color: inherit; border-color: currentColor; }
 .trade .rail { width: 3px; height: 100%; min-height: 26px; background: transparent; }
 .trade.selected .rail { background: var(--shu); }
 .trade .asset { font-weight: 700; letter-spacing: .04em; }
@@ -272,45 +402,21 @@ input[type=date]:disabled {
 .trade .pnl.win { color: var(--win); }
 .trade .pnl.loss { color: var(--loss); }
 .trade .pnl.scratch { color: var(--dim); font-weight: 400; }
+/* A skipped upstream message (algo_copy_tv): not a trade, so it gets its own amber instead of win/loss colours. */
+.trade .dir.skip { color: var(--skip); border-color: var(--skip); }
+.trade .pnl.skipped { color: var(--skip); font-weight: 400; letter-spacing: .06em; }
+.trade.skipped .rail { background: var(--skip); opacity: .55; }
+.trade.skipped .detail { color: var(--dim); }
 /* Options position states that aren't win/loss: an open swing shows its mark
    in plain ink; pending/cancelled are quiet non-results. */
 .trade .pnl.open { color: var(--ink); }
 .trade .pnl.pending, .trade .pnl.cancelled { color: var(--dim); font-weight: 400; }
-/* Round-trip fee on its own line under the PnL; absent on backtest rows. */
+/* Round-trip fee shown on its own line under the PnL (live trades only). */
 .trade .pnl .fee { display: block; color: var(--dim); font-size: 9px; font-weight: 400; }
+.trade:hover .pnl .fee { color: inherit; }
 /* The price-detail line spans the full row width below the main cells. */
 .trade .detail {
   grid-column: 2 / -1; color: var(--dim); font-size: 10px; margin-top: 2px;
-}
-
-/* ── Hover ───────────────────────────────────────────────────────────────
-   Every hover style on the site lives here, behind `hover: hover`. On a
-   touchscreen :hover fires on tap and then STICKS to whatever was touched
-   last, so an inverted trade row would sit there looking selected next to the
-   row that actually is. Keyed off the input device, not the viewport: a small
-   window with a mouse keeps its hover, a large tablet does not get a stuck
-   one. The selected-row rail and the active segment are the cues that work on
-   both. */
-@media (hover: hover) {
-  .hdr nav a:hover, .hdr nav button:hover { background: var(--ink); color: var(--bg); }
-  .seg2 .seg:not(.active):hover { color: var(--ink); }
-  .bt-uid:hover { color: var(--shu); border-bottom-color: var(--shu); }
-  .run:hover { background: var(--shu); color: #fff; }
-  .run:disabled:hover { background: none; color: var(--shu); }
-  /* Video-inverted trade row: the row's own colors flip, and every cell that
-     carries its own color or border follows it to currentColor. */
-  .trade:hover { background: var(--ink); color: var(--bg); }
-  .trade:hover .when, .trade:hover .dir, .trade:hover .detail { color: inherit; border-color: currentColor; }
-  .trade:hover .trader-tag { color: inherit; border-color: currentColor; }
-  .trade:hover .risk-cut { color: inherit; }
-  .trade:hover .flag-tag { color: inherit; }
-  .trade:hover .pnl .fee { color: inherit; }
-}
-
-/* Without hover there is no second cue for "this row", so the selected row
-   gets a faint tint of its own. Desktop keeps the rail alone, as before. */
-@media (hover: none) {
-  .trade.selected { background: rgba(232, 69, 47, .08); }
 }
 
 .empty { padding: 40px; text-align: center; color: var(--dim); }
@@ -329,99 +435,78 @@ input[type=date]:disabled {
   * { transition: none !important; }
 }
 
-/* ════════════════════════════════════════════════════════════════════════
-   Phone layout — one breakpoint, shared by every page.
-
-   Below it the pages stop assuming a wide viewport: form controls grow to a
-   thumb-sized 44px, the label/field grids collapse to one column, list rows
-   stack into two lines, and nothing is allowed to push the document wider
-   than the screen. Above it not a single rule applies, so the desktop layout
-   is byte-for-byte what it was.
-
-   860px, not 480: the dashboard's sidebar alone is 500px, so a viewport that
-   cannot hold sidebar + a usable chart wants the stacked layout too — tablets
-   in portrait included.
-   ════════════════════════════════════════════════════════════════════════ */
-@media (max-width: 860px) {
-  /* A last-resort guard, not the layout's load-bearing wall: every rule below
-     is meant to fit inside the viewport on its own, and this only stops a
-     single overlooked long token from letting the whole document pan. */
-  html, body { max-width: 100%; overflow-x: hidden; }
-
-  /* iOS Safari zooms the page when a control smaller than 16px takes focus,
-     and leaves the viewport panned sideways with no way back. 16px is the
-     threshold, not a preference. */
-  input[type=date], input[type=text], input[type=number], select, textarea {
-    font-size: 16px;
-  }
-  /* 44px is the smallest reliably tappable target. */
-  input[type=date], select { height: 44px; padding: 0 10px; }
-  /* A checkbox is tapped through its label, which is what gets the 44px; the
-     box itself just needs to be big enough to read as one. */
-  input[type=checkbox] { width: 18px; height: 18px; }
-  label:has(> input[type=checkbox]) { min-height: 44px; align-items: center; }
-
-  /* ── Header: title on its own line, nav as full-width equal buttons ── */
-  .hdr { flex-wrap: wrap; }
-  .hdr .title { flex: 1 1 100%; }
-  .hdr nav { width: 100%; border-top: 1px solid var(--line); }
-  .hdr nav a, .hdr nav button {
-    flex: 1; justify-content: center; min-height: 44px;
-    border-left: 0; border-right: 1px solid var(--line);
-  }
-  .hdr nav a:last-child, .hdr nav button:last-child { border-right: 0; }
-  /* The uid chip is a single space-less token wider than the screen; it
-     already breaks anywhere, this just keeps it off the layout's width. */
-  .bt-axes-label { overflow-wrap: anywhere; }
-
-  /* ── Controls ── */
-  .trader-row { gap: 10px; }
-  /* Label column + field column, one pair per row. `.full` and `.span` keep
-     meaning what they meant: field-width and full-width. */
-  .grid { grid-template-columns: 88px minmax(0, 1fr); gap: 8px; }
-  .switch .box { min-height: 44px; display: inline-flex; align-items: center; }
-  .switch .why { overflow-wrap: anywhere; }
-  /* One filter select per line at 390px — two fit only by clipping the
-     longest option text ("Both directions") under the dropdown arrow. Wider
-     phones and tablets get two or three. */
-  .filters { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
-  .seg2 .seg { padding: 12px 0; }
-
-  .runrow { flex-wrap: wrap; }
-  .run { padding: 14px 0; letter-spacing: .14em; }
-  .runmeta {
-    width: 100%; padding: 8px 12px;
-    border-left: 0; border-top: 1px solid var(--line);
-  }
-  /* The percentage caption carries a segment label ("47% · year 3/5") that
-     does not fit beside the track at 390px; let the track take the row and
-     the caption sit under it. */
-  .bt-progress { flex-wrap: wrap; }
-  .bt-progress .track { flex: 1 1 100%; }
-  .bt-progress .pct { min-width: 0; text-align: left; }
-
-  /* ── Trade rows: stacked lines instead of five columns ──
-     Line 1 is the identity and the number (asset · direction · P&L); the
-     timing and price detail drop underneath, where there is width for them. */
-  .trade, .trade.has-trader {
-    grid-template-columns: 3px minmax(0, auto) minmax(0, 1fr) auto;
-    column-gap: 8px; row-gap: 2px;
-    padding: 10px 12px 10px 0;
-    min-height: 56px;
-  }
-  .trade .rail   { grid-column: 1; grid-row: 1 / -1; }
-  .trade .asset  { grid-column: 2; grid-row: 1; }
-  .trade .dir    { grid-column: 3; grid-row: 1; justify-self: start; padding: 3px 8px; }
-  .trade .pnl    { grid-column: 4; grid-row: 1; }
-  .trade .trader-tag { grid-column: 2 / -1; grid-row: 2; justify-self: start; max-width: 100%; }
-  .trade .when   { grid-column: 2 / -1; grid-row: 3; }
-  .trade .detail { grid-column: 2 / -1; grid-row: 4; margin-top: 0; overflow-wrap: anywhere; }
-  /* No trader tag, no empty row between the headline and the timing. */
-  .trade:not(.has-trader) .when   { grid-row: 2; }
-  .trade:not(.has-trader) .detail { grid-row: 3; }
-
-  .statusline { flex-wrap: wrap; row-gap: 4px; }
-  .statusline .tail { margin-left: 0; }
-  .empty { padding: 28px 16px; }
-  .warnline, .captionline { line-height: 1.45; }
+/* Comfortable phone controls; desktop density is preserved. */
+@media (max-width: 700px) {
+  .topbar { flex-wrap: wrap; }
+  .topbar .brand, .topbar .pages a, .source-toggle .seg, .topbar .tools button { min-height: 44px; font-size: 11px; }
+  .topbar .ctx, .topbar .brand { display: none; }
+  .topbar .pages a, .source-toggle .seg { padding: 0 12px; }
+  .iconbtn { width: 44px; height: 32px; }
+  .trader-row { flex-wrap: wrap; }
+  .trader-row label { width: 100%; font-size: 11px; }
+  .trader-row select { width: 100%; min-width: 0; flex-basis: 100%; }
+  select, input[type="date"], input[type="text"] { min-height: 44px; min-width: 0; max-width: 100%; font-size: 16px; }
+  .filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .filters select { width: 100%; font-size: 14px; }
+  .filters #direction-filter { grid-column: 1 / -1; }
+  .sect { line-height: 1.6; letter-spacing: .06em; }
+  button:focus-visible, a:focus-visible, select:focus-visible { outline: 2px solid var(--shu); outline-offset: -2px; }
 }
+
+/* ── Backtest runs: the list on the left, the picked run's name on top ──
+   Drawn by runs.js on Overview, Equity and Trades. */
+#runbar {
+  display: flex; flex: none; gap: 16px; align-items: baseline; padding: 6px 14px;
+  border-bottom: 1px solid var(--line); color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden;
+}
+#runbar b { color: var(--ink); font-size: 13px; }
+#runbar i { font-style: normal; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#runs { position: relative; flex: none; width: 250px; border-right: 1px solid var(--line-hard); min-height: 0; }
+#runs[hidden], #runbar[hidden], .topbar .pages a[hidden] { display: none; }
+#runs .full { display: flex; flex-direction: column; height: 100%; background: var(--bg); }
+#runs .strip { display: none; }
+#runs .bar { display: flex; flex: none; border-bottom: 1px solid var(--line); }
+#runs .bar select { border: 0; height: 30px; }
+#runs .new {
+  flex: none; padding: 0 12px; line-height: 30px; border-left: 1px solid var(--line);
+  color: var(--ink); text-decoration: none; font-size: 10px; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap;
+}
+#runs .new:hover { background: var(--ink); color: var(--bg); }
+#runs .down { padding: 6px 12px; color: var(--skip); font-size: 10px; border-bottom: 1px solid var(--line); }
+#runs .list { flex: 1; overflow-y: auto; min-height: 0; }
+#runs .none { padding: 24px 12px; color: var(--dim); }
+#runs .item { display: block; padding: 6px 12px; border-bottom: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+#runs a.item[href]:hover { background: #17171a; }
+#runs .item.on { background: #1f1f22; box-shadow: inset 3px 0 0 var(--shu); }
+#runs .r1, #runs .r2 { display: flex; justify-content: space-between; gap: 8px; }
+#runs .r1 em { font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#runs .r1 s { text-decoration: none; white-space: nowrap; }
+#runs .r1 .pos { color: var(--win); } #runs .r1 .neg { color: var(--loss); }
+#runs .r2 { margin-top: 2px; color: var(--dim); font-size: 10px; white-space: nowrap; }
+#runs .job s { color: var(--dim); font-size: 10px; }
+#runs .job.running s { color: var(--ink); } #runs .job.failed s { color: var(--loss); }
+#runs .fold { flex: none; width: 28px; border: 0; border-left: 1px solid var(--line); background: none; color: var(--dim); font: inherit; font-size: 14px; cursor: pointer; }
+#runs .fold:hover { color: var(--ink); }
+/* Folded to a strip; on Trades (.over) the open list lies over the trade list. */
+#runs.folded, #runs.over { width: 28px; }
+#runs.folded .full { display: none; }
+#runs.folded .strip, #runs.over .strip {
+  display: flex; gap: 14px; width: 100%; height: 100%; padding: 12px 0; writing-mode: vertical-rl; align-items: center;
+  border: 0; background: none; color: var(--dim); font: inherit; font-size: 10px; letter-spacing: .14em; text-transform: uppercase; cursor: pointer;
+}
+#runs .strip b, #runs .strip:hover { color: var(--ink); }
+#runs.over .full { position: absolute; top: 0; left: 0; bottom: 0; width: 290px; z-index: 30; border-right: 1px solid var(--line-hard); }
+/* A backtest puts no money at stake, whichever account the page came from. */
+body.env-live.runs-on { box-shadow: none; }
+body.runs-on .env-badge { display: none; }
+/* The setup form shows on request ("+ New") while a saved run is on screen. Its
+   result lines describe the viz's own last run, not the saved one. */
+body.run-saved:not(.run-form) #backtest-config, body.runs-on #bt-controls,
+body.run-saved #bt-account, body.run-saved #bt-durability, body.run-saved #bt-axes-label { display: none !important; }
+@media (max-width: 700px) {
+  #runs { width: 100%; height: 170px; border-right: 0; border-bottom: 1px solid var(--line-hard); }
+  #runs.folded, #runs.over { width: 100%; height: 34px; }
+  #runs.folded .strip, #runs.over .strip { writing-mode: horizontal-tb; padding: 0 12px; }
+  #runs.over .full { width: 100%; height: 60vh; bottom: auto; }
+}
+.bt-cached-note a { color: inherit; text-decoration: underline; }

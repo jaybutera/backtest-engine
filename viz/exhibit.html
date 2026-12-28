@@ -2,15 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="/favicon.ico?v=1" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/favicon.svg?v=1" type="image/svg+xml" sizes="any">
 <title>Exhibit</title>
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
 <link rel="stylesheet" href="/theme.css">
 <style>
-  /* dvh tracks the viewport as mobile browser chrome collapses; the % line
-     stays first as the fallback for engines that don't know dvh. */
   html, body { height: 100%; }
-  body { height: 100dvh; }
   body { display: flex; flex-direction: column; }
   .x-meta {
     padding: 8px 12px; border-bottom: 1px solid var(--line);
@@ -34,33 +32,18 @@
   .x-help code { color: var(--shu); }
   .x-help h2 { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; }
   .empty { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--dim); }
-
-  /* ══ Phone ═════════════════════════════════════════════════════════════
-     Same breakpoint as theme.css. An exhibit is a chart plus a strip of
-     provenance chips; on a phone the chips wrap onto as many lines as they
-     need and the chart keeps the rest of the viewport. The uid chip is a
-     single long token, so it is the one thing allowed to break mid-word —
-     without that it alone would make the page pan sideways. */
-  @media (max-width: 860px) {
-    .x-meta { padding: 8px 12px; font-size: 10px; }
-    .x-chip { white-space: normal; overflow-wrap: anywhere; }
-    .x-leg { white-space: normal; }
-    #chart { min-height: 300px; }
-    .x-foot { padding: 8px 12px; line-height: 1.5; overflow-wrap: anywhere; }
-    .x-help { padding: 16px 12px; }
-    .x-help code { overflow-wrap: anywhere; }
-  }
 </style>
 </head>
 <body>
-  <div class="hdr">
-    <div class="title">
-      <h1 id="page-title">EXHIBIT<span class="cjk">展示</span></h1>
-    </div>
-    <nav>
-      <a href="/">Dashboard</a>
+  <header class="topbar">
+    <a class="brand" href="/">Trade Viz</a>
+    <nav class="pages" aria-label="Pages">
+      <a href="/">Trades</a>
+      <a href="/equity">Equity</a>
+      <a href="" aria-current="page">Exhibit</a>
     </nav>
-  </div>
+    <span id="page-title" class="ctx"></span>
+  </header>
   <div class="x-meta" id="meta"></div>
   <div id="chart"></div>
   <div class="x-foot" id="foot"></div>
@@ -69,19 +52,19 @@
 // ── Exhibit: a self-contained chart permalink ───────────────────────────────
 // Everything needed to draw the exhibit lives in the URL: asset, marker
 // groups (entry/exit/sl/tp), level lines, provenance chips. Candles come from
-// /api/chart (local candle parquets, optionally with a source override and
-// scale/offset passed through) — markers are drawn AS QUOTED, never
-// recomputed, so links stay valid regardless of how the engine evolves.
+// /api/chart (local collector parquets, optionally donor files/scale/offset
+// passed through) — markers are drawn AS QUOTED, never recomputed, so links
+// stay valid regardless of how the engine evolves.
 //
 // Grammar (query params):
-//   asset=EXAMPLE                       required
+//   asset=xyz:CL                        required
 //   t=dir:bull,in:TS@PX,out:TS@PX,sl:PX,tp:PX,limit:PX,label:live fill
 //                                       repeated — one marker group per trade
 //   (flat single-trade form also works: dir=&in=&out=&sl=&tp=&limit=&label=)
 //   lvl=96.965@swept swing_low          repeated — horizontal level line
 //   from=TS&to=TS                       optional explicit window
 //   pad=60                              window padding, minutes
-//   src=backtest | …                    provenance chip (display only)
+//   src=backtest | live | …             provenance chip (display only)
 //   uid=strategy×fill×dataset@a..b      backtest uid chip (click-to-copy)
 //   title=…  note=…                     heading / footer context
 //   files=stem1,stem2&scale=&offset=    donor-source override for candles
@@ -201,9 +184,9 @@ function showHelp() {
       the URL. Nothing is recomputed: the exhibit shows exactly what the link
       quotes, so links written in reports stay valid as the engine evolves.</p>
       <p><b>Minimal:</b><br>
-      <code>/exhibit?asset=EXAMPLE&amp;dir=bull&amp;in=TS@96.887&amp;out=TS@97.966&amp;sl=96.505&amp;tp=97.966</code></p>
+      <code>/exhibit?asset=xyz:CL&amp;dir=bull&amp;in=2026-03-16T06:03Z@96.887&amp;out=2026-03-16T06:47Z@97.966&amp;sl=96.505&amp;tp=97.966</code></p>
       <p><b>Comparison (repeated <code>t</code> groups):</b><br>
-      <code>/exhibit?asset=EXAMPLE&amp;t=label:lens a,dir:bull,in:TS@PX,out:TS@PX&amp;t=label:lens b,dir:bull,in:TS@PX,out:TS@PX</code></p>
+      <code>/exhibit?asset=xyz:CL&amp;t=label:phantom,dir:bull,in:TS@PX,out:TS@PX&amp;t=label:live fill,dir:bull,in:TS@PX,out:TS@PX</code></p>
       <p><b>Level lines:</b> <code>lvl=96.965@swept swing_low</code> (repeatable) ·
       <b>Provenance:</b> <code>src=backtest&amp;uid=strategy×fill×dataset@a..b</code> ·
       <b>Window:</b> <code>from=TS&amp;to=TS&amp;pad=60</code> ·
@@ -231,8 +214,7 @@ async function main() {
   document.title = `${asset} exhibit`;
   document.getElementById("page-title").innerHTML =
     `${asset} ${dirs.map(d => d.toUpperCase()).join("/")}` +
-    (qs.get("title") ? ` — ${escText(qs.get("title"))}` : "") +
-    `<span class="cjk">展示</span>`;
+    (qs.get("title") ? ` — ${escText(qs.get("title"))}` : "");
   const meta = document.getElementById("meta");
   if (qs.get("src")) meta.appendChild(chip(qs.get("src")));
   if (qs.get("uid")) {
@@ -257,7 +239,7 @@ async function main() {
   }
   document.getElementById("foot").textContent =
     (qs.get("note") ? qs.get("note") + " · " : "") +
-    "markers drawn as quoted in the URL on local candles — not recomputed · times Central";
+    "markers drawn as quoted in the URL on collector candles — not recomputed · times Central";
 
   // Candles.
   const p = new URLSearchParams({ asset, entry: from, pad_minutes: pad });
@@ -288,18 +270,7 @@ async function main() {
     borderUpColor: "#37d67a", borderDownColor: "#ff5d52",
     wickUpColor: "#37d67a", wickDownColor: "#ff5d52",
   });
-  // Observe the BOX, not the window: on a phone the container changes size for
-  // reasons a resize event never fires for — the URL bar collapsing as you
-  // scroll, an orientation change that lands mid-frame.
-  const refit = () => {
-    if (!container.clientWidth || !container.clientHeight) return;
-    chart.resize(container.clientWidth, container.clientHeight);
-  };
-  if (window.ResizeObserver) {
-    new ResizeObserver(refit).observe(container);
-  } else {
-    window.addEventListener("resize", refit);
-  }
+  window.addEventListener("resize", () => chart.resize(container.clientWidth, container.clientHeight));
   candleSeries.setData(data.candles);
 
   const many = groups.length > 1;

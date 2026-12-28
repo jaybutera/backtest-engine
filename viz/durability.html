@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico?v=1" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/favicon.svg?v=1" type="image/svg+xml" sizes="any">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview · Trade Viz</title>
+<link rel="stylesheet" href="/theme.css">
+<script src="/runs.js"></script>
+<style>
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; }
+  .app { display: flex; flex: 1; min-height: 0; }
+  .page { flex: 1; min-width: 0; overflow: auto; min-height: 0; }
+  .inner { max-width: 1440px; margin: 0 auto; padding: 18px 16px 48px; }
+  .empty { color: var(--dim); padding: 60px 0; text-align: center; }
+
+  .head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .head h1 { margin: 0; font-size: 16px; font-weight: 700; }
+  .chip {
+    padding: 1px 6px; border: 1px solid var(--line-hard); color: var(--dim);
+    font-size: 9px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; white-space: nowrap;
+  }
+  .chip.on { border-color: var(--ink); color: var(--ink); }
+  /* the parts of the split the run covers: lit ones are what the numbers below measure */
+  .parts { display: inline-flex; }
+  .parts .chip + .chip { border-left: 0; }
+  .parts .chip.on { background: var(--ink); color: var(--bg); }
+  .parts button.chip { background: none; font-family: inherit; cursor: pointer; }
+  .parts button.chip:not(.on):hover { color: var(--ink); }
+  .meta { margin: 6px 0 0; color: var(--dim); font-size: 11px; display: flex; gap: 6px 18px; flex-wrap: wrap; }
+  .meta b { color: var(--ink); font-weight: 400; }
+  .note { margin: 6px 0 0; color: var(--dim); font-size: 11px; }
+
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); margin: 16px 0 0; border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+  .kpi { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 12px 14px; min-width: 0; }
+  a.kpi { color: inherit; text-decoration: none; }
+  a.kpi:hover, tr.go:hover { background: #17171a; }
+  tr.go { cursor: pointer; } tr.go a { color: inherit; }
+  .kpi .k { font-size: 9px; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); }
+  .kpi .v { font-size: 24px; line-height: 1.2; margin: 6px 0 6px; white-space: nowrap; }
+  .kpi .v small { font-size: 12px; color: var(--dim); margin-left: 2px; }
+  .kpi .s { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kpi .s b { color: var(--ink); font-weight: 400; }
+  .pos { color: var(--win); } .neg { color: var(--loss); } .warn { color: var(--skip); }
+
+  /* p5..p95 of the resampled result against zero */
+  .ci { position: relative; height: 14px; margin: 0 0 4px; }
+  .ci .axis { position: absolute; left: 0; right: 0; top: 7px; border-top: 1px solid var(--line); }
+  .ci .zero { position: absolute; top: 1px; bottom: 1px; border-left: 1px solid var(--line-hard); }
+  .ci .span { position: absolute; top: 5px; height: 5px; background: currentColor; opacity: .55; }
+  .ci .mean { position: absolute; top: 1px; bottom: 1px; width: 2px; margin-left: -1px; background: var(--ink); }
+  .ends { display: flex; justify-content: space-between; }
+
+  .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) 480px; gap: 16px; margin: 16px 0 0; align-items: start; }
+  .panel { border: 1px solid var(--line); min-width: 0; }
+  .panel + .panel { margin-top: 16px; }
+  .panel > header {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 7px 12px; border-bottom: 1px solid var(--line);
+    font-size: 9px; letter-spacing: .16em; text-transform: uppercase; color: var(--dim);
+  }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; letter-spacing: .08em; }
+  .legend i { display: inline-block; width: 12px; height: 8px; margin-right: 5px; vertical-align: middle; }
+  .chart { position: relative; padding: 8px 8px 4px; }
+  svg { display: block; width: 100%; }
+  svg text { font-family: var(--mono); font-size: 10px; fill: var(--dim); }
+  .tip {
+    position: absolute; pointer-events: none; display: none; z-index: 2; white-space: nowrap;
+    background: var(--bg); border: 1px solid var(--line-hard); padding: 6px 8px; line-height: 1.6; font-size: 11px;
+  }
+  .tip td { padding: 0 0 0 12px; text-align: right; }
+  .tip td:first-child { padding: 0; text-align: left; color: var(--dim); }
+
+  #hint {
+    position: fixed; z-index: 10; display: none; pointer-events: none; max-width: 320px;
+    background: var(--bg); border: 1px solid var(--line-hard); padding: 7px 9px;
+    font-size: 11px; line-height: 1.55; color: var(--ink); letter-spacing: normal; text-transform: none; white-space: normal;
+  }
+  [data-tip] { cursor: help; }
+
+  table.t { border-collapse: collapse; width: 100%; }
+  .t th, .t td { text-align: right; padding: 5px 0 5px 10px; white-space: nowrap; border-bottom: 1px solid var(--line); }
+  .t tr:last-child td { border-bottom: 0; }
+  .t th { color: var(--dim); font-weight: 400; font-size: 9px; letter-spacing: .12em; text-transform: uppercase; }
+  .t th:first-child, .t td:first-child { text-align: left; padding-left: 12px; }
+  .t th:last-child, .t td:last-child { padding-right: 12px; }
+  .t td.dim, .t tr.dim td { color: var(--dim); }
+  .t td.bar { width: 110px; }
+  .bar div { position: relative; height: 10px; }
+  .bar i { position: absolute; top: 0; bottom: 0; }
+  .bar u { position: absolute; top: -2px; bottom: -2px; border-left: 1px solid var(--line-hard); }
+
+  @media (max-width: 1050px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 800px) {
+    .kpis { grid-template-columns: repeat(2, 1fr); }
+    .app { flex-direction: column; }
+    .panel { overflow-x: auto; }
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/">Trade Viz</a>
+  <nav class="pages" aria-label="Pages">
+    <a href="/durability" data-page="overview" aria-current="page">Overview</a>
+    <a href="/equity" data-page="equity">Equity</a>
+    <a href="/" data-page="trades">Trades</a>
+  </nav>
+  <div class="source-toggle" role="group" aria-label="Trade source">
+    <button type="button" class="seg" onclick="localStorage.setItem('viz.source','live');location.href='/'">Live</button>
+    <button type="button" class="seg active">Backtest</button>
+  </div>
+</header>
+<div class="app" data-runs-host><div class="page"><div class="inner" id="main"><div class="empty">Loading</div></div></div></div>
+<div id="hint" role="tooltip"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const sgn = (x, d = 2) => x == null ? "n/a" : (x >= 0 ? "+" : "") + x.toFixed(d);
+const cls = (x) => x == null ? "" : x > 0 ? "pos" : x < 0 ? "neg" : "";
+const num = (x) => x == null ? "n/a" : Number(x).toLocaleString();
+const q0 = new URLSearchParams(location.search);
+let index = null, shownKey = null, shown = null;
+// partsSel: the parts of the split to measure, or null for everything the run covers.
+let partsSel = (q0.get("parts") || "").split(",").filter(Boolean), partsNow = {available: [], shown: []};
+if (!partsSel.length) partsSel = null;
+
+function sync() {
+  const q = new URLSearchParams();
+  // Opened without a run, the page follows the newest one; the link stays bare.
+  if (!VizRuns.following) q.set("run", VizRuns.id);
+  if (VizRuns.projectParam) q.set("project", VizRuns.projectParam);
+  if (partsSel) q.set("parts", partsSel.join(","));
+  history.replaceState(null, "", "/durability" + (q.toString() ? "?" + q : ""));
+}
+
+async function show() {
+  const r = {id: await VizRuns.pick()};
+  const key = r.id + "|" + VizRuns.stamp + "|" + (partsSel || []).join(",");
+  if (key === shownKey) return;
+  shownKey = key;
+  const q = new URLSearchParams();
+  if (r.id !== "current") q.set("id", r.id);
+  if (partsSel) q.set("parts", partsSel.join(","));
+  const resp = await fetch((r.id === "current" ? "/api/durability/current?" : "/api/durability/record?") + q);
+  const body = await resp.json();
+  if (key !== shownKey) return;
+  if (!resp.ok) { shown = null; $("main").innerHTML = `<div class="empty">${esc(body.error || "failed")}</div>`; return; }
+  partsNow = body.parts || {available: [], shown: []};
+  render({...r, ...body.record}, body.durability);
+}
+
+const TIP = {
+  exp: "Average result per trade, in R. The bar is the range that holds 90% of resamples and the tick is this backtest. Amber when that range includes zero, so the result cannot be told from no edge.",
+  t: "Average daily result divided by its uncertainty. About 2 or more is hard to get by luck in a single test. Net ≤0 is the share of resamples that ended at or below zero.",
+  net: "Sum of every trade, in R. The 90% range is where the total landed in 90% of resamples.",
+  trades: "Trades in the run, the share that won, and the number of days that had a trade. Under 30 trades is too few to judge.",
+  dd: "Largest drop from an equity high, in R. p50, p95 and p99 are the median, 95th and 99th percentile drawdown across resamples: the same trades in another order.",
+  streak: "Longest run of losing trades in a row. p50, p95 and p99 are the same measure across resamples.",
+  under: "Longest stretch without a new equity high, in calendar days and in trades. p95 and p99 are in trades, across resamples.",
+  top5: "Share of the net result that the five best trades supply, their sum, and the net without them. Amber when the run loses money without them.",
+  fan: "The backtest's trading days are redrawn at random with repeats, the same number of days, and each redraw gives one equity curve. Days are redrawn whole because trades on one day win and lose together.",
+  actual: "This backtest's own equity curve.",
+  median: "The middle resampled curve at each point.",
+  b90: "Between the 5th and 95th percentile of resampled curves.",
+  b98: "Between the 1st and 99th percentile of resampled curves.",
+  split: "The whole run's trades grouped by the part of split.toml their date falls in. Dimmed rows are left out of the numbers above.",
+  years: "The run's trades grouped by calendar year. The bar is net R.",
+  design: "Design range: for building rules and tuning knobs. Any number of runs.",
+  validation: "Validation range: for checking a frozen candidate. Every run that touches it is counted.",
+  holdout: "Holdout range: the final check, one run per strategy version.",
+  toggle: "Click to include or leave out its trades; the numbers and the chart follow.",
+  looks: "Runs of this strategy that have touched this part so far, from the looks ledger.",
+  tcol: "Average daily result over its uncertainty, for the trades in this part only.",
+  from: "First date of this part.",
+  r1: "The per-trade risk budget. R on this page is a trade's dollars divided by it.",
+  commit: "Branch and commit of the strategy files the run used.",
+};
+const tip = (k) => ` data-tip="${esc(TIP[k])}"`;
+function kpi(k, v, s, c = "", t = "", only = "") {
+  const tag = only ? "a" : "div";
+  return `<${tag} class="kpi"${only ? ` href="${behind(only)}"` : ""}${t ? tip(t) : ""}><div class="k">${k}</div><div class="v ${c}">${v}</div><div class="s">${s}</div></${tag}>`;
+}
+// Trades, showing only the ones a number is made of.
+function behind(only) {
+  const q = new URLSearchParams({run: VizRuns.id, only});
+  if (VizRuns.projectParam) q.set("project", VizRuns.projectParam);
+  if (partsSel) q.set("parts", partsSel.join(","));
+  return esc("/?" + q);
+}
+
+function interval(d) {
+  const lo = Math.min(0, d.expectancy_p5), hi = Math.max(0, d.expectancy_p95), pad = (hi - lo) * 0.08 || 1;
+  const x = (v) => (100 * (v - (lo - pad)) / (hi - lo + 2 * pad)).toFixed(1);
+  const c = d.expectancy_p5 > 0 ? "pos" : d.expectancy_p95 < 0 ? "neg" : "warn";
+  return `<div class="ci ${c}"><div class="axis"></div><div class="zero" style="left:${x(0)}%"></div>`
+    + `<div class="span" style="left:${x(d.expectancy_p5)}%;width:${(x(d.expectancy_p95) - x(d.expectancy_p5)).toFixed(1)}%"></div>`
+    + `<div class="mean" style="left:${x(d.expectancy)}%"></div></div>`
+    + `<div class="ends ${c}"><span>${sgn(d.expectancy_p5, 3)}</span><span>${sgn(d.expectancy_p95, 3)}</span></div>`;
+}
+
+function render(rec, d) {
+  const many = partsNow.available.length > 1;
+  let h = '<div class="head"><span class="parts">' + partsNow.available.map((b) => many
+      ? `<button type="button" class="chip${partsNow.shown.includes(b) ? " on" : ""}" data-part="${b}" aria-pressed="${partsNow.shown.includes(b)}" data-tip="${esc(TIP[b] + " " + TIP.toggle)}">${b}</button>`
+      : `<span class="chip on"${tip(b)}>${b}</span>`).join("") + "</span></div>";
+  const meta = [];
+  if (rec.branch || rec.commit) meta.push(`<b${tip("commit")}>${esc(rec.branch || "")}${rec.commit ? "@" + esc(String(rec.commit).slice(0, 7)) : ""}</b>`);
+  if (rec.account && rec.account.risk_usd) meta.push(`<span${tip("r1")}>1R</span> <b>$${num(rec.account.risk_usd)}</b>`);
+  if (rec.last_run) meta.push(`run <b>${esc(rec.last_run.slice(0, 16).replace("T", " "))}</b>`);
+  h += `<div class="meta">${meta.map((m) => `<span>${m}</span>`).join("")}</div>`;
+  if (!d || !d.trades) { shown = null; $("main").innerHTML = h + '<div class="empty">No trades</div>'; return; }
+
+  const dd = d.drawdown, st = d.streak, uw = d.underwater, t5 = d.top5;
+  const tc = d.t == null ? "" : Math.abs(d.t) >= 2 ? cls(d.t) : "warn";
+  h += '<div class="kpis">'
+    + kpi("R / trade", `${sgn(d.expectancy, 3)}<small>R</small>`, interval(d), cls(d.expectancy), "exp").replace('class="s"', 'class="s" style="overflow:visible"')
+    + kpi("t", d.t == null ? "n/a" : sgn(d.t), (d.trades_for_t2 && Math.abs(d.t ?? 0) < 2 ? `t 2 at <b>${num(d.trades_for_t2)}</b> trades · ` : "") + `net ≤0 <b>${(100 * d.p_no_edge).toFixed(1)}%</b>`, tc, "t")
+    + kpi("Net", `${sgn(d.net_r, 1)}<small>R</small>`, `90% <b>${sgn(d.net_p5, 1)}</b> to <b>${sgn(d.net_p95, 1)}</b>`, cls(d.net_r), "net")
+    + kpi("Trades", num(d.trades), `win <b>${d.win_rate}%</b> · <b>${num(d.days)}</b> days`, d.trades < 30 ? "warn" : "", "trades")
+    + kpi("Max drawdown", `${dd.actual.toFixed(1)}<small>R</small>`, `p50 <b>${dd.p50.toFixed(1)}</b> · p95 <b>${dd.p95.toFixed(1)}</b> · p99 <b>${dd.p99.toFixed(1)}</b>`, "", "dd", "drawdown")
+    + kpi("Losing streak", `${st.actual}`, `p50 <b>${st.p50}</b> · p95 <b>${st.p95}</b> · p99 <b>${st.p99}</b>`, "", "streak", "streak")
+    + kpi("Under water", uw.days == null ? `${num(uw.trades)}<small>trades</small>` : `${num(uw.days)}<small>days</small>`, `<b>${num(uw.trades)}</b> trades · p95 <b>${num(uw.p95)}</b> · p99 <b>${num(uw.p99)}</b>`, "", "under", "underwater")
+    + kpi("Top 5 trades", t5.share == null ? `${sgn(t5.net_r, 1)}<small>R</small>` : `${(100 * t5.share).toFixed(0)}<small>% of net</small>`, `<b>${sgn(t5.net_r, 1)}R</b> · rest <b>${sgn(t5.net_without, 1)}R</b>`, t5.net_without < 0 && d.net_r > 0 ? "warn" : "", "top5", "top5")
+    + "</div>";
+
+  h += `<div class="grid2"><div class="panel"><header><span${tip("fan")}>Equity · ${num(d.redraws)} resamples</span><span class="legend">`
+    + `<span${tip("actual")}><i style="background:var(--ink);height:2px"></i>backtest</span><span${tip("median")}><i style="background:var(--dim);height:1px"></i>median</span>`
+    + `<span${tip("b90")}><i style="background:#3d3d42"></i>90%</span><span${tip("b98")}><i style="background:#232327"></i>98%</span></span></header><div class="chart" id="fan"></div></div><div>`;
+
+  const split = index.split || {}, looks = index.looks[rec.strategy] || {};
+  const parts = ["design", "validation", "holdout"].filter((p) => split[p]);
+  if (parts.length) {
+    h += '<div class="panel"><header><span' + tip("split") + '>Split</span></header><table class="t"><tr><th>part</th><th' + tip("from") + '>from</th><th>trades</th><th>net R</th><th>R / trade</th><th' + tip("tcol") + '>t</th><th' + tip("looks") + '>looks</th></tr>';
+    for (const p of parts) {
+      const g = (d.by_part || {})[p], lk = p === "design" ? "" : looks[p] || 0;
+      h += g ? `<tr${partsNow.shown.includes(p) ? "" : ' class="dim"'}><td${tip(p)}>${p}</td><td class="dim">${esc(split[p].from || "")}</td><td>${num(g.trades)}</td><td class="${cls(g.net_r)}">${sgn(g.net_r, 1)}</td><td class="${cls(g.expectancy)}">${sgn(g.expectancy, 3)}</td><td>${g.t == null ? "n/a" : sgn(g.t)}</td><td>${lk}</td></tr>`
+        : `<tr class="dim"><td${tip(p)}>${p}</td><td>${esc(split[p].from || "")}</td><td>0</td><td></td><td></td><td></td><td>${lk}</td></tr>`;
+    }
+    h += "</table></div>";
+  }
+  const ys = Object.entries(d.by_year), lo = Math.min(0, ...ys.map(([, g]) => g.net_r)), hi = Math.max(0, ...ys.map(([, g]) => g.net_r)), span = hi - lo || 1;
+  h += '<div class="panel"><header><span' + tip("years") + '>Years</span></header><table class="t"><tr><th>year</th><th>trades</th><th>win</th><th>R / trade</th><th>net R</th><th></th></tr>';
+  for (const [y, g] of ys) {
+    const a = 100 * (Math.min(0, g.net_r) - lo) / span, w = 100 * Math.abs(g.net_r) / span;
+    h += `<tr class="go" data-href="${behind(y)}"><td><a href="${behind(y)}">${y}</a></td><td>${num(g.trades)}</td><td>${g.win_rate}%</td><td class="${cls(g.expectancy)}">${sgn(g.expectancy, 3)}</td><td class="${cls(g.net_r)}">${sgn(g.net_r, 1)}</td>`
+      + `<td class="bar"><div><u style="left:${(100 * -lo / span).toFixed(1)}%"></u><i style="left:${a.toFixed(1)}%;width:${w.toFixed(1)}%;background:var(${g.net_r >= 0 ? "--win" : "--loss"})"></i></div></td></tr>`;
+  }
+  h += "</table></div></div></div>";
+  $("main").innerHTML = h;
+  shown = d;
+  drawFan(d);
+}
+
+function ticks(lo, hi, n) {
+  const span = hi - lo || 1, raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw);
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(6));
+  return out;
+}
+
+function drawFan(d) {
+  const el = $("fan"), f = d.fan, W = (el.clientWidth || 600) - 16, H = Math.max(280, Math.min(460, Math.round(W * 0.48))), m = {l: 46, r: 10, t: 8, b: 22};
+  const n = f.actual.length - 1;
+  const all = [...f.p1, ...f.p99, ...f.actual];
+  let lo = Math.min(...all), hi = Math.max(...all);
+  const pad = (hi - lo) * 0.04 || 1; lo -= pad; hi += pad;
+  const x = (i) => m.l + (W - m.l - m.r) * i / n, y = (v) => m.t + (H - m.t - m.b) * (1 - (v - lo) / (hi - lo));
+  const line = (a) => a.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  const area = (a, b) => line(a) + b.map((v, i) => [x(i), y(v)]).reverse().map(([px, py]) => `L${px.toFixed(1)},${py.toFixed(1)}`).join("") + "Z";
+  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Equity of the backtest against resamples of its trading days">`;
+  for (const v of ticks(lo, hi, 6)) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" stroke="${v === 0 ? "#5a5955" : "#1c1c1f"}"/><text x="${m.l - 6}" y="${y(v) + 3}" text-anchor="end">${v}R</text>`;
+  for (const q of W < 420 ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]) s += `<text x="${x(q * n)}" y="${H - 6}" text-anchor="${q === 0 ? "start" : q === 1 ? "end" : "middle"}">${num(Math.round(q * d.trades))}${q === 1 ? " trades" : ""}</text>`;
+  s += `<path d="${area(f.p99, f.p1)}" fill="#232327"/><path d="${area(f.p95, f.p5)}" fill="#3d3d42"/>`
+    + `<path d="${line(f.p50)}" fill="none" stroke="#8b8a82" stroke-width="1"/>`
+    + `<path d="${line(f.actual)}" fill="none" stroke="#ebe9e2" stroke-width="2" stroke-linejoin="round"/>`
+    + `<line id="fx" y1="${m.t}" y2="${H - m.b}" stroke="#5a5955" style="display:none"/><rect id="fhit" x="${m.l}" y="${m.t}" width="${W - m.l - m.r}" height="${H - m.t - m.b}" fill="transparent"/></svg><div class="tip"></div>`;
+  el.innerHTML = s;
+  const tip = el.querySelector(".tip"), fx = el.querySelector("#fx"), svg = el.querySelector("svg");
+  el.querySelector("#fhit").addEventListener("mousemove", (e) => {
+    const box = svg.getBoundingClientRect(), px = (e.clientX - box.left) * W / box.width;
+    const i = Math.max(0, Math.min(n, Math.round((px - m.l) / (W - m.l - m.r) * n)));
+    fx.setAttribute("x1", x(i)); fx.setAttribute("x2", x(i)); fx.style.display = "";
+    tip.innerHTML = `<table><tr><td>trade</td><td>${num(Math.round(i / n * d.trades))}</td></tr><tr><td>backtest</td><td>${sgn(f.actual[i], 1)}R</td></tr>`
+      + `<tr><td>median</td><td>${sgn(f.p50[i], 1)}R</td></tr><tr><td>90%</td><td>${sgn(f.p5[i], 1)} to ${sgn(f.p95[i], 1)}</td></tr>`
+      + `<tr><td>98%</td><td>${sgn(f.p1[i], 1)} to ${sgn(f.p99[i], 1)}</td></tr></table>`;
+    tip.style.display = "block";
+    const left = (e.clientX - box.left) + 22;
+    tip.style.left = (left + tip.offsetWidth > box.width ? left - tip.offsetWidth - 28 : left) + "px"; tip.style.top = "14px";
+  });
+  el.addEventListener("mouseleave", () => { tip.style.display = "none"; fx.style.display = "none"; });
+}
+
+document.addEventListener("click", (e) => {
+  const row = e.target.closest("tr.go");
+  if (row && !e.target.closest("a")) location.href = row.dataset.href;
+});
+
+// One floating box for every [data-tip], placed by the pointer and kept on screen.
+const hint = $("hint");
+document.addEventListener("mousemove", (e) => {
+  const el = e.target.closest ? e.target.closest("[data-tip]") : null;
+  if (!el) { hint.style.display = "none"; return; }
+  if (hint.textContent !== el.dataset.tip) hint.textContent = el.dataset.tip;
+  hint.style.display = "block";
+  const w = hint.offsetWidth, hh = hint.offsetHeight;
+  const x = e.clientX + 14 + w > innerWidth - 8 ? e.clientX - w - 10 : e.clientX + 14;
+  const y = e.clientY + 18 + hh > innerHeight - 8 ? e.clientY - hh - 10 : e.clientY + 18;
+  hint.style.left = Math.max(8, x) + "px"; hint.style.top = Math.max(8, y) + "px";
+});
+document.addEventListener("mouseleave", () => { hint.style.display = "none"; });
+
+let resizeTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (shown && $("fan")) drawFan(shown); }, 120);
+});
+
+async function load() {
+  try {
+    const resp = await fetch("/api/durability/split");
+    if (!resp.ok) return;
+    index = await resp.json();
+  } catch { return; }
+  show();
+}
+$("main").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-part]");
+  if (!b) return;
+  const next = partsNow.available.filter((p) => (p === b.dataset.part) !== partsNow.shown.includes(p));
+  if (!next.length) return;  // the last lit part stays lit
+  partsSel = next.length === partsNow.available.length ? null : next;
+  sync(); show();
+});
+VizRuns.follow(load);
+VizRuns.use(true);
+sync();
+load();
+</script>
+</body>
+</html>
