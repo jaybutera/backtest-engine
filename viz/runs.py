@@ -11,7 +11,8 @@ results of one project, or of all of them, and what is queued, running or
 recently failed there. /api/runs passes it on. With $JOBS_URL set, the viz's own
 Run goes there too, so it is the same engine, data and record as a run an agent
 submits. Unset (a host with no job server), the viz runs the engine itself and
-the list holds only that run.
+the list holds only that run. A read-only server, which shows a copy of another
+machine's jobs, gives the list and leaves the runs to the viz.
 """
 from __future__ import annotations
 
@@ -42,8 +43,8 @@ JOBS_DOWN = settings.jobs_hint
 # The checkout saved runs were made from (its data/ and run script).
 RUNS_WORKSPACE = settings.runs_workspace or settings.workspace
 # Runs of what is on master. Everything else has its own project; a run started
-# here from edited files, with no project picked, goes to VIZ_PROJECT.
-ESTABLISHED, VIZ_PROJECT = "established", "viz"
+# here from edited files, with no project picked, goes to UNSAVED.
+ESTABLISHED, UNSAVED = "established", "unsaved-edits"
 JS_PATH = Path(__file__).parent / "runs.js"
 # The contract the engine appends to a trade's id (`...-NQU9`) when the series has
 # a roll table and is traded one contract at a time.
@@ -100,13 +101,24 @@ def snapshot(root: Path, preset: str, extra: dict[str, str]) -> tuple[str, str]:
     return commit, "viz"
 
 
+def takes_jobs() -> bool:
+    """Whether a run started here goes to the job server. When it does not
+    answer: yes, and submit() says what is wrong."""
+    if not JOBS_URL:
+        return False
+    try:
+        return not json.loads(_jobs("/config")).get("read_only")
+    except (OSError, ValueError):
+        return True
+
+
 def submit(commit: str, branch: str, args: list[str], env: dict[str, str], project: str = "") -> int:
     """Queue one run; its job id. Raises RuntimeError with what to tell the user."""
     if project in ("", ESTABLISHED):
-        project = ESTABLISHED if branch == "master" else VIZ_PROJECT
+        project = ESTABLISHED if branch == "master" else UNSAVED
     try:
-        if project == VIZ_PROJECT:
-            _jobs("/projects", {"name": VIZ_PROJECT, "note": "runs started in the viz from edited files"})
+        if project == UNSAVED:
+            _jobs("/projects", {"name": UNSAVED, "note": "runs started in the viz from edited files"})
         return json.loads(_jobs("/jobs", {"commit": commit, "branch": branch, "args": args, "env": env,
                                           "project": project}))["id"]
     except urllib.error.HTTPError as e:
@@ -224,7 +236,7 @@ class RunsApi:
             return rows, jobs, projects, None
 
         rows, jobs, projects, error = await asyncio.to_thread(fetch)
-        if project in ("", ESTABLISHED, VIZ_PROJECT):  # the viz's own, made without the queue
+        if project in ("", ESTABLISHED, UNSAVED):  # the viz's own, made without the queue
             own, current = self._running(), self._current()
             jobs = [own, *jobs] if own else jobs
             if current:

@@ -236,3 +236,52 @@ def test_a_database_from_before_projects_is_upgraded(box):
     box.start()
     assert box.get("/jobs/1")["project"] == ""
     assert [p["name"] for p in box.get("/projects")] == ["established"]
+
+
+def test_a_read_only_server_follows_a_copy_and_changes_nothing(box, tmp_path):
+    copy = tmp_path / "copy"
+    (copy / "logs").mkdir(parents=True)
+    (copy / "config.toml").write_text(f'results = "{tmp_path}"\n')
+
+    def sync():
+        new = sqlite3.connect(copy / "new.db")
+        sqlite3.connect(Path(box.env["JOBS_DIR"]) / "jobs.db").backup(new)
+        new.close()
+        (copy / "new.db").replace(copy / "jobs.db")
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        url = f"http://127.0.0.1:{(port := s.getsockname()[1])}"
+    server = subprocess.Popen(
+        [sys.executable, JOBS, "serve", "--read-only", "--port", str(port)],
+        env={**box.env, "JOBS_DIR": str(copy)},
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert "showing the copy" in server.stdout.readline()
+        assert "no " in box.jobs("ls", JOBS_URL=url)[1]  # nothing copied yet
+
+        box.write(a="aaaa11112222", b="slow")
+        box.jobs("submit", "b.toml", NAP="5")
+        box.until("running")
+        sync()
+        assert "running" in box.jobs("ls", JOBS_URL=url)[1]  # not requeued: it runs elsewhere
+        assert "running" in box.jobs("ls")[1]
+        box.jobs("run", "a.toml")
+        sync()
+
+        def get(path):
+            with urllib.request.urlopen(url + path) as r:
+                return json.loads(r.read())
+
+        assert [r["id"] for r in get("/runs?project=p")["runs"]] == ["aaaa11112222"]
+        assert get("/projects") == box.get("/projects") and get("/config")["read_only"]
+        before = (copy / "jobs.db").read_bytes()
+        for args in (["open", "new"], ["cancel", "1"], ["close", "p"]):
+            code, said = box.jobs(*args, JOBS_URL=url)
+            assert code and "only shows a copy" in said
+        assert (copy / "jobs.db").read_bytes() == before
+    finally:
+        server.terminate()
+        server.wait(10)

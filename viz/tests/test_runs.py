@@ -135,20 +135,20 @@ def test_list_carries_one_projects_runs_and_queue(world, jobserver):
 
 def test_the_vizs_own_run_stays_out_of_an_agents_project(world, jobserver):
     (world / "bt.json").write_text(json.dumps({"trades": []}))
-    for q in ("", "&project=established", "&project=viz", "&project=raid"):
+    for q in ("", "&project=established", "&project=unsaved-edits", "&project=raid"):
         jobserver.replies["/runs?n=300" + q] = {"runs": [], "jobs": []}
-    got = get(world, "/api/runs", *(f"/api/runs?project={p}" for p in ("established", "viz", "raid")))
+    got = get(world, "/api/runs", *(f"/api/runs?project={p}" for p in ("established", "unsaved-edits", "raid")))
     assert [[r["id"] for r in b["runs"]] for _, b in got] == [["current"], ["current"], ["current"], []]
 
 
 @pytest.mark.parametrize("picked, branch, project", [
     ("raid", "viz", "raid"), ("established", "master", "established"), ("", "master", "established"),
-    ("established", "viz", "viz"), ("", "viz", "viz")])
+    ("established", "viz", "unsaved-edits"), ("", "viz", "unsaved-edits")])
 def test_a_run_goes_to_the_picked_project_unless_edits_would_enter_established(jobserver, picked, branch, project):
     jobserver.sent.clear()
     assert runs_mod.submit("0" * 40, branch, ["s/x.toml"], {}, picked) == 7
     assert jobserver.sent[-1][0] == "/jobs" and jobserver.sent[-1][1]["project"] == project
-    assert ("/projects" in [path for path, _ in jobserver.sent]) == (project == "viz")
+    assert ("/projects" in [path for path, _ in jobserver.sent]) == (project == "unsaved-edits")
 
 
 def test_the_vizs_own_running_backtest_is_listed(world):
@@ -286,3 +286,15 @@ def test_a_run_goes_to_the_queue_and_comes_back_as_its_record(world, monkeypatch
 def test_a_run_is_refused_when_the_queue_is_down(world):
     with pytest.raises(RuntimeError, match="scripts/jobs.py serve"):
         runs_mod.submit("0" * 40, "b", [], {})
+
+
+@pytest.mark.parametrize("config, takes", [({"slots": 2}, True), ({"read_only": True}, False)])
+def test_a_server_showing_a_copy_leaves_runs_to_the_viz(jobserver, monkeypatch, config, takes):
+    monkeypatch.setitem(jobserver.replies, "/config", config)
+    assert runs_mod.takes_jobs() is takes
+
+
+def test_runs_stay_here_without_a_server_and_are_refused_by_a_dead_one(world, monkeypatch):
+    assert runs_mod.takes_jobs()  # submit() then says it is down
+    monkeypatch.setattr(runs_mod, "JOBS_URL", "")
+    assert not runs_mod.takes_jobs()

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A queue for backtests: one server runs them, everyone else submits.
 
-    jobs.py serve                                run the server (foreground)
+    jobs.py serve [--read-only]                  run the server (foreground)
     jobs.py open [PROJECT [WHAT FOR]]            start or rejoin a project; no name: show it
     jobs.py projects                             every project, with its last activity
     jobs.py close PROJECT                        hide a finished one (open brings it back)
@@ -42,6 +42,11 @@ Job history (jobs.db) and output (logs/ID.log) are kept beside it. JOBS_DIR move
 that directory; JOBS_URL points the client at another server. There is no login:
 keep the server on localhost or a private network.
 
+`serve --read-only` shows a copy of another machine's jobs: it answers the GET
+requests from JOBS_DIR and takes no jobs. Copy jobs.db (made with sqlite's
+backup), logs/ and the results there as often as you like; a replaced jobs.db is
+picked up on the next request. Its config.toml needs only `results`.
+
 HTTP: GET /jobs?ids=&project=&branch=&state=&n=, GET /jobs/ID, GET /jobs/ID/log, GET /config,
 GET /projects, GET /runs?project=&n= (results, and the jobs that have none yet or failed),
 POST /jobs {commit, branch, project, args, note, env}, POST /jobs/ID/cancel,
@@ -78,6 +83,8 @@ NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 
 
 class Queue:
+    read_only = False
+
     def __init__(self, cfg):
         self.repo = str(Path(cfg["repo"]).expanduser())
         self.runner = [os.path.expanduser(a) for a in cfg["runner"]]
@@ -347,6 +354,39 @@ class Queue:
             self.cond.notify_all()
 
 
+class Copy(Queue):
+    """Another server's jobs, from a copy of its files that something else keeps
+    current. Nothing here writes: the jobs in it run, and are requeued, elsewhere."""
+
+    read_only = True
+
+    def __init__(self, cfg):
+        self.repo, self.runner, self.env, self.slots = "", [], [], 0
+        self.results = Path(cfg["results"]).expanduser() if cfg.get("results") else None
+        self.summaries = {}
+        self.cond = threading.Condition(threading.RLock())
+        self.opened = self.stamp = None
+
+    @property
+    def db(self):
+        """The copy as it is now: a new one replaces the file, and a connection
+        would go on reading the old."""
+        path = DIR / "jobs.db"
+        try:
+            s = path.stat()
+        except FileNotFoundError:
+            raise ValueError(f"no {path} yet") from None
+        if self.stamp != (s.st_ino, s.st_mtime_ns):
+            if self.opened:
+                self.opened.close()
+            self.opened = sqlite3.connect(
+                f"{path.as_uri()}?mode=ro", uri=True, check_same_thread=False
+            )
+            self.opened.row_factory = sqlite3.Row
+            self.stamp = (s.st_ino, s.st_mtime_ns)
+        return self.opened
+
+
 def log_path(jid):
     return DIR / "logs" / f"{jid}.log"
 
@@ -381,7 +421,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == "/config":
                 return self.reply(
-                    {"repo": q.repo, "runner": q.runner, "slots": q.slots, "env": q.env}
+                    {
+                        "repo": q.repo,
+                        "runner": q.runner,
+                        "slots": q.slots,
+                        "env": q.env,
+                        "read_only": q.read_only,
+                    }
                 )
             p = dict(urllib.parse.parse_qsl(url.query))
             if url.path == "/projects":
@@ -419,6 +465,8 @@ class Handler(BaseHTTPRequestHandler):
         # is never answered, so a browser tab cannot start jobs.
         if self.headers.get("Content-Type") != "application/json":
             return self.reply({"error": "send application/json"}, 415)
+        if self.queue.read_only:
+            return self.reply({"error": "this server only shows a copy of the jobs"}, 403)
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or "{}")
             if self.path == "/jobs":
@@ -439,12 +487,16 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def serve(host, port):
+def serve(host, port, read_only=False):
     cfg = DIR / "config.toml"
     if not cfg.exists():
         sys.exit(f"no {cfg}; see jobs.py --help for what goes in it")
     # Bind first: a second server must fail here, before it touches the jobs.
     httpd = ThreadingHTTPServer((host, port), Handler)
+    if read_only:
+        Handler.queue = Copy(tomllib.loads(cfg.read_text()))
+        print(f"job server on http://{host}:{port}, showing the copy in {DIR}", flush=True)
+        return httpd.serve_forever()
     q = Handler.queue = Queue(tomllib.loads(cfg.read_text()))
     workers = [threading.Thread(target=q.work) for _ in range(q.slots)]
     for w in workers:
@@ -589,6 +641,7 @@ def main():
     s = sub.add_parser("serve")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8790)
+    s.add_argument("--read-only", action="store_true")
     for name in ("submit", "run"):
         sub.add_parser(name)
     s = sub.add_parser("ls")
@@ -606,7 +659,7 @@ def main():
     a = p.parse_args()
 
     if a.cmd == "serve":
-        serve(a.host, a.port)
+        serve(a.host, a.port, a.read_only)
     elif a.cmd == "wait":
         return wait(id_list(a.ids))
     elif a.cmd == "ls":

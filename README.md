@@ -595,6 +595,9 @@ commits on the trunk branch. The queue, the projects and their results are
 available as JSON over HTTP (`GET /jobs`, `/projects`, `/runs`). There is
 no login; keep it on localhost or a private network.
 
+To show the jobs on a second machine, copy `jobs.db`, `logs/` and the results
+there and run `jobs.py serve --read-only` on the copy. It takes no jobs.
+
 ## Layout
 
     src/            engine: data, fills, fees, accounting, config

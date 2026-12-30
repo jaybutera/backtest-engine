@@ -2752,7 +2752,8 @@ class VizServer:
         # record. What the queue cannot do stays here: a whole-run trace, a
         # stitched (re-warmed) window, a transplant re-grade.
         job = None
-        if runs_mod.JOBS_URL and not trace_req and len(segments) == 1 and not plan["transplant"]:
+        if (not trace_req and len(segments) == 1 and not plan["transplant"]
+                and await asyncio.to_thread(runs_mod.takes_jobs)):
             try:
                 job = await asyncio.to_thread(self._submit_run, plan, recompute,
                                               str(payload.get("project") or ""))
