@@ -82,7 +82,7 @@ const VizRuns = (() => {
       : `<span>${id ? `run ${esc(id)} is not in the store` : "no runs yet"}</span>`;
     const all = [...new Set([...data.runs, ...data.jobs].map(strategyOf).concat(strategy).filter(Boolean))].sort();
     const busy = (p) => p.running + p.queued ? ` · ${p.running + p.queued} in the queue` : "";
-    const projects = data.projects.filter((p) => p.name !== "established" && (p.name === project || !p.closed && (p.jobs || p.name !== "unsaved-edits")));
+    const projects = data.projects.filter((p) => p.name !== "established" && (!p.closed || p.name === project));
     if (!["established", "all"].includes(project) && !projects.some((p) => p.name === project)) projects.unshift({name: project, running: 0, queued: 0});
     const option = (value, label, title = "") => `<option value="${esc(value)}" title="${esc(title)}"${value === project ? " selected" : ""}>${esc(label)}</option>`;
     const jobs = data.jobs.filter(mine).map((j) =>

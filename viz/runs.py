@@ -220,13 +220,20 @@ class RunsApi:
             try:
                 q = "?" + urllib.parse.urlencode({"n": 300, **({"project": project} if project else {})})
                 got, projects = json.loads(_jobs("/runs" + q)), json.loads(_jobs("/projects"))
+                own = (json.loads(_jobs(f"/runs?n=1&project={UNSAVED}"))
+                       if any(p["name"] == UNSAVED for p in projects) else None)
             except (OSError, ValueError):
                 return [], [], [], JOBS_DOWN
             now = time.time()
+
+            def shown(j):  # a failure is worth a line for a day
+                return j["state"] != "failed" or now - (j["finished"] or 0) < FAILED_SHOWN_S
+            if own and not own["runs"] and not any(map(shown, own["jobs"])):  # offered only while it lists something
+                projects = [p for p in projects if p["name"] != UNSAVED]
             jobs = [{"id": j["id"], "state": j["state"], "preset": j["args"][0], "branch": j["branch"],
                      "note": j["note"], "args": j["args"][1:], "project": j["project"],
                      "seconds": round(now - j["started"]) if j["state"] == "running" else None}
-                    for j in got["jobs"] if j["state"] != "failed" or now - (j["finished"] or 0) < FAILED_SHOWN_S]
+                    for j in got["jobs"] if shown(j)]
             jobs.sort(key=lambda j: ("running", "queued", "failed").index(j["state"]))
             # A project's list is in the order it ran things: a run whose record
             # already existed counts from when this project asked for it.

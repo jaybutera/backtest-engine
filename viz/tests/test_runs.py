@@ -298,3 +298,15 @@ def test_runs_stay_here_without_a_server_and_are_refused_by_a_dead_one(world, mo
     assert runs_mod.takes_jobs()  # submit() then says it is down
     monkeypatch.setattr(runs_mod, "JOBS_URL", "")
     assert not runs_mod.takes_jobs()
+
+
+@pytest.mark.parametrize("state, ago, runs, offered", [
+    ("failed", 9e5, [], False), ("failed", 60, [], True), ("queued", None, [], True), (None, None, ["r"], True)])
+def test_unsaved_edits_is_offered_only_while_it_lists_something(world, jobserver, monkeypatch, state, ago, runs, offered):
+    """Its jobs outlive deleted results, so the job count does not tell."""
+    monkeypatch.setitem(jobserver.replies, "/projects", [{"name": "established"}, {"name": "unsaved-edits", "jobs": 3}])
+    monkeypatch.setitem(jobserver.replies, "/runs?n=300&project=raid", {"runs": [], "jobs": []})
+    jobs = [{"state": state, "finished": ago and time.time() - ago}] if state else []
+    monkeypatch.setitem(jobserver.replies, "/runs?n=1&project=unsaved-edits", {"runs": runs, "jobs": jobs})
+    (_, body), = get(world, "/api/runs?project=raid")
+    assert body["jobs_error"] is None and ("unsaved-edits" in [p["name"] for p in body["projects"]]) is offered
