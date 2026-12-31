@@ -9,12 +9,26 @@
 # untouched, so per-run flags (--warmup-days, --dataset, …) ride along.
 #
 # Environment:
-#   BT_STRATEGY  strategy preset      (default: config/strategy/rsi_atr.toml)
-#   BT_FILL      fill lens preset     (default: config/fill/market_on_open.toml)
-#   BT_JSON      report path          (default: data/backtest_trades.json;
-#                                      set empty to skip writing one)
-#   BT_BIN       binary to run        (default: target/release/backtest, built
-#                                      on demand when absent)
+#   BT_STRATEGIES_DIR  a tree of your own presets: <name>/*.toml, fill/ and
+#                      datasets/ (default: config/strategy/private when it
+#                      exists, else the examples in config/)
+#   BT_STRATEGY     strategy preset, a path or a name under that tree
+#                   (default: config/strategy/example.toml)
+#   BT_FILL         fill lens preset, a path or a name under its fill/
+#                   (default: config/fill/market_hybrid.toml)
+#   BT_ASSETS       run only these assets (space-separated)
+#   BT_TIMEFRAMES   higher timeframes to aggregate (space-separated)
+#   BT_DATA_DIRS    candle dirs, searched in order (space-separated)
+#   BT_JSON         report path (default: data/backtest_trades.json;
+#                   set empty to skip writing one). The visualizer sets
+#                   BT_BACKTEST_JSON, which wins.
+#   BT_TRACE_DIR    write a decision trace here, for the replay page
+#   BT_TRACE_TO     last traced day, inclusive (default: --to)
+#   BT_TRACE_DETAIL basic|full
+#   BT_TRACE_MAX_MB stop writing past this many MB
+#   BT_TRACE_ASSET  trace only these assets (space-separated); all still run
+#   BT_BIN          binary to run (default: $BACKTEST_BIN, else
+#                   target/release/backtest, built on demand when absent)
 #
 # The three preset axes are independent by design: the same strategy graded
 # through a pessimistic fill lens is one env var, not a fork.
@@ -30,8 +44,28 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 
-STRATEGY="${BT_STRATEGY:-config/strategy/rsi_atr.toml}"
-FILL="${BT_FILL:-config/fill/market_on_open.toml}"
+ROOT="${BT_STRATEGIES_DIR:-}"
+if [[ -z "$ROOT" ]]; then
+  ROOT="config/strategy"
+  [[ ! -d "$ROOT/private" ]] || ROOT="$ROOT/private"
+fi
+
+# A path that exists is taken as it is; anything else is a name under one of
+# the folders after it.
+resolve() {
+  local name="$1" dir
+  shift
+  if [[ ! -f "$name" ]]; then
+    for dir in "$@"; do
+      if [[ -f "$dir/$name" ]]; then echo "$dir/$name"; return; fi
+    done
+    echo "no such preset: $name (looked in $*)" >&2
+    return 1
+  fi
+  echo "$name"
+}
+STRATEGY="$(resolve "${BT_STRATEGY:-config/strategy/example.toml}" "$ROOT")"
+FILL="$(resolve "${BT_FILL:-config/fill/market_hybrid.toml}" "$ROOT/fill" "$ROOT/../fill" config/fill)"
 
 DATE_ARGS=()
 EXTRA=()
@@ -43,7 +77,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-BIN="${BT_BIN:-}"
+BIN="${BT_BIN:-${BACKTEST_BIN:-}}"
 if [[ -n "$BIN" ]]; then
   [[ -x "$BIN" ]] || { echo "BT_BIN is not an executable: $BIN" >&2; exit 1; }
 else
@@ -81,16 +115,29 @@ fi
 
 # Always leave a JSON report behind, so the visualizer reflects whatever was
 # last run without a separate export step. Set BT_JSON= (empty) to opt out.
-REPORT="${BT_JSON-data/backtest_trades.json}"
+REPORT="${BT_BACKTEST_JSON-${BT_JSON-data/backtest_trades.json}}"
 REPORT_ARGS=()
 if [[ -n "$REPORT" ]]; then
   mkdir -p "$(dirname "$REPORT")"
   REPORT_ARGS=(--json-sidecar "$REPORT")
 fi
 
+AXIS_ARGS=()
+for a in ${BT_ASSETS:-}; do AXIS_ARGS+=(--asset "$a"); done
+for t in ${BT_TIMEFRAMES:-}; do AXIS_ARGS+=(--timeframe "$t"); done
+for d in ${BT_DATA_DIRS:-}; do [[ -d "$d" ]] && AXIS_ARGS+=(--data-dir "$d"); done
+if [[ -n "${BT_TRACE_DIR:-}" ]]; then
+  AXIS_ARGS+=(--trace "$BT_TRACE_DIR")
+  [[ -n "${BT_TRACE_TO:-}" ]]     && AXIS_ARGS+=(--trace-to "$BT_TRACE_TO")
+  [[ -n "${BT_TRACE_DETAIL:-}" ]] && AXIS_ARGS+=(--trace-detail "$BT_TRACE_DETAIL")
+  [[ -n "${BT_TRACE_MAX_MB:-}" ]] && AXIS_ARGS+=(--trace-max-mb "$BT_TRACE_MAX_MB")
+  for a in ${BT_TRACE_ASSET:-}; do AXIS_ARGS+=(--trace-asset "$a"); done
+fi
+
 # ${arr[@]+"${arr[@]}"} — expanding an empty array is an "unbound variable"
 # error under `set -u` on bash 3.2; this guard is a no-op on newer bash.
 exec "$BIN" replay --strategy "$STRATEGY" --fill "$FILL" \
   ${REPORT_ARGS[@]+"${REPORT_ARGS[@]}"} \
+  ${AXIS_ARGS[@]+"${AXIS_ARGS[@]}"} \
   ${DATE_ARGS[@]+"${DATE_ARGS[@]}"} \
   ${EXTRA[@]+"${EXTRA[@]}"}

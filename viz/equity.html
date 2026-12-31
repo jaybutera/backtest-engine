@@ -2,17 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.ico?v=1" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/favicon.svg?v=1" type="image/svg+xml" sizes="any">
 <title>Equity Curve</title>
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
 <link rel="stylesheet" href="/theme.css">
+<script src="/runs.js"></script>
 <style>
-  /* Page-specific layout on top of the shared 端末 TERMINAL theme (theme.css). */
-  /* dvh tracks the viewport as mobile browser chrome collapses; the vh line
-     stays first as the fallback for engines that don't know dvh. */
-  .app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
-  /* Live/Backtest toggle sits on the left as its own row under the header
-     (matching the dashboard), not stretched full-width: segments hug content. */
+  /* Page-specific layout on top of the shared TERMINAL theme (theme.css). */
+  .app { display: flex; flex-direction: column; height: 100vh; }
   /* Controls row on this page uses inline labels (top-bar layout, not a grid). */
   .ctlrow {
     display: flex; gap: 16px; align-items: center; flex-wrap: wrap;
@@ -26,17 +25,6 @@
   .ctlrow input[type=checkbox] { accent-color: var(--shu); }
   .ctlrow #bt-status { color: var(--dim); }
   .ctlrow #bt-freshness { color: var(--loss); font-weight: 600; }
-  .run-inline {
-    height: 26px; background: none; border: 1px solid var(--line-hard);
-    color: var(--shu); font: inherit; font-size: 10px; font-weight: 700;
-    letter-spacing: .14em; text-transform: uppercase; padding: 0 12px; cursor: pointer;
-  }
-  @media (hover: hover) {
-    .run-inline:hover { background: var(--shu); color: #fff; border-color: var(--shu); }
-  }
-  .run-inline:disabled { opacity: .55; cursor: default; }
-  /* Progress caption beside the Run button while a run is in flight. */
-  #bt-status { overflow-wrap: anywhere; }
   .summary {
     display: flex; gap: 16px; flex-wrap: wrap; align-items: center;
     padding: 6px 12px;
@@ -47,6 +35,67 @@
   .summary .pos { color: var(--win); }
   .summary .neg { color: var(--loss); }
   #chart { flex: 1; position: relative; min-height: 0; }
+  /* Below the top bar: the account panel on the left, the page on the right. */
+  .body { flex: 1; display: flex; min-height: 0; position: relative; }
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  /* Account panel: re-size a whole-contract backtest without re-running it.
+     Opaque, pushes the chart; folds to a rail that still names the setup. */
+  .acct {
+    width: 236px; flex: none; display: flex; flex-direction: column;
+    border-right: 1px solid var(--line); background: var(--bg); overflow-y: auto;
+  }
+  .acct[hidden] { display: none; }
+  .acct-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 12px; border-bottom: 1px solid var(--line);
+    font-size: 9px; letter-spacing: .18em; text-transform: uppercase; color: var(--dim);
+  }
+  .acct-head button {
+    border: 0; background: none; color: var(--dim); font: inherit; font-size: 13px;
+    cursor: pointer; padding: 0 2px;
+  }
+  .acct-head button:hover { color: var(--ink); }
+  .acct-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+  .acct-body label.fld {
+    display: flex; flex-direction: column; gap: 4px;
+    font-size: 9px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim);
+  }
+  .acct-body .money { display: flex; align-items: center; gap: 6px; color: var(--dim); font-size: 11px; }
+  .acct-body input[type=number] {
+    width: 100%; min-width: 0; padding: 4px 6px; font: inherit; font-size: 12px;
+    color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 0;
+    height: 26px; font-variant-numeric: tabular-nums; color-scheme: dark;
+  }
+  .acct-body input[type=number]:focus { outline: none; border-color: var(--shu); }
+  .acct-body input.changed { border-color: var(--shu); }
+  .acct-body input:disabled, .segs button:disabled { opacity: .5; cursor: default; }
+  .segs { display: flex; border: 1px solid var(--line); }
+  .segs button {
+    flex: 1; border: 0; border-left: 1px solid var(--line); background: none;
+    padding: 4px 2px; font: inherit; font-size: 10px; color: var(--dim); cursor: pointer;
+    white-space: nowrap;
+  }
+  .segs button:first-child { border-left: 0; }
+  .segs button.active { background: var(--ink); color: var(--bg); font-weight: 600; }
+  .segs.changed { border-color: var(--shu); }
+  .acct-preset { font-size: 10px; color: var(--dim); line-height: 1.5; }
+  .acct-preset button {
+    border: 0; background: none; padding: 0; font: inherit; color: var(--shu);
+    cursor: pointer; text-decoration: underline;
+  }
+  .acct-notes { font-size: 10px; color: var(--dim); line-height: 1.5; display: flex; flex-direction: column; gap: 6px; }
+  .acct-notes .warn { color: var(--skip); }
+  .acct-rail { display: none; }
+  .acct.collapsed { width: 30px; cursor: pointer; overflow: hidden; }
+  .acct.collapsed .acct-head, .acct.collapsed .acct-body { display: none; }
+  .acct.collapsed .acct-rail {
+    display: block; writing-mode: vertical-rl; padding: 10px 8px; white-space: nowrap;
+    font-size: 10px; letter-spacing: .08em; color: var(--dim);
+  }
+  .acct.collapsed .acct-rail b { color: var(--ink); font-weight: 600; letter-spacing: .18em; }
+  .acct.collapsed.modified .acct-rail span { color: var(--shu); }
+  .acct.collapsed:hover .acct-rail { color: var(--ink); }
+  .acct-scrim { display: none; }
   .legend {
     padding: 6px 12px;
     border-top: 1px solid var(--line);
@@ -54,52 +103,72 @@
   }
   .legend code { color: var(--ink); }
   .legend b { color: var(--ink); font-weight: 600; }
-
-  /* ══ Phone ═════════════════════════════════════════════════════════════
-     Same breakpoint as theme.css. This page is already a vertical stack, so
-     the work is in the two control rows: their inline labels wrap to one
-     field per line and the controls grow to a thumb-sized target, leaving the
-     chart the rest of the viewport. */
-  @media (max-width: 860px) {
-    .ctlrow {
-      gap: 8px 12px; padding: 10px 12px;
-      /* One control per line at 390px, two once there is room for them. */
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-      align-items: center;
+  @media (max-width: 700px) {
+    .summary { overflow-wrap: anywhere; }
+    /* No room to push the chart: the open panel slides over it instead. */
+    .acct:not(.collapsed) {
+      position: absolute; left: 0; top: 0; bottom: 0; z-index: 20; width: min(280px, 86vw);
     }
-    .ctlrow label { flex-wrap: wrap; gap: 4px 6px; min-width: 0; min-height: 44px; }
-    .ctlrow input[type=date], .ctlrow select { width: 100%; min-width: 0; }
-    .ctlrow #bt-status, .ctlrow #bt-freshness { grid-column: 1 / -1; }
-    .run-inline { height: 44px; width: 100%; }
-    .summary { gap: 6px 12px; padding: 8px 12px; font-size: 10px; }
-    #chart { min-height: 260px; }
-    .legend { padding: 8px 12px; line-height: 1.6; }
+    .acct:not(.collapsed):not([hidden]) + .acct-scrim {
+      display: block; position: absolute; inset: 0; z-index: 19; background: rgba(0, 0, 0, .55);
+    }
+    .acct:not(.collapsed):not([hidden]) ~ .main { margin-left: 30px; }
   }
 </style>
 </head>
 <body>
 <div class="app">
-  <div class="hdr">
-    <div class="title">
-      <h1><span id="page-title">Equity Curve</span><span class="cjk">資産曲線</span></h1>
-    </div>
-    <nav>
-      <a href="/" id="trades-link">Trades</a>
-      <button id="refresh-btn">Refresh</button>
+  <header class="topbar">
+    <a class="brand" href="/">Trade Viz</a>
+    <nav class="pages" aria-label="Pages">
+      <a href="/durability" data-page="overview" hidden>Overview</a>
+      <a href="/equity" data-page="equity" aria-current="page">Equity</a>
+      <a href="/" id="trades-link" data-page="trades">Trades</a>
     </nav>
-  </div>
-  <div class="ctlrow" id="bt-controls">
+    <span id="page-title" class="ctx"></span>
+    <span id="env-badge" class="env-badge" hidden></span>
+    <div class="source-toggle" role="group" aria-label="Trade source">
+      <button type="button" class="seg active" data-source="live">Live</button>
+      <button type="button" class="seg" data-source="backtest">Backtest</button>
+    </div>
+  </header>
+  <div class="body" data-runs-host>
+  <aside class="acct" id="acct" hidden aria-label="Account">
+    <div class="acct-head"><span>Account</span>
+      <button type="button" id="acct-fold" title="Fold the account panel" aria-label="Fold the account panel">‹</button></div>
+    <div class="acct-rail" id="acct-rail" title="Open the account panel"></div>
+    <div class="acct-body">
+      <label class="fld">Capital
+        <span class="money">$ <input type="number" id="acct-size" min="1" step="1000" inputmode="decimal"></span>
+      </label>
+      <div class="fld-group">
+        <label class="fld" for="acct-risk">Risk a trade</label>
+        <div class="segs" id="acct-mode" role="group" aria-label="Risk mode" style="margin:4px 0">
+          <button type="button" data-v="fixed" title="The same dollar budget on every trade">Fixed $</button>
+          <button type="button" data-v="pct" title="A share of the balance when the trade opens, so size grows and shrinks with the account">% of balance</button>
+        </div>
+        <span class="money"><span id="acct-risk-unit">$</span> <input type="number" id="acct-risk" min="0" step="any" inputmode="decimal"></span>
+      </div>
+      <div class="fld-group">
+        <label class="fld">Contracts</label>
+        <div class="segs" id="acct-products" role="group" aria-label="Contract size" style="margin-top:4px">
+          <button type="button" data-v="full" title="Only the full-size contract">Full</button>
+          <button type="button" data-v="micro" title="Only the micro">Micro</button>
+          <button type="button" data-v="full_first" title="The full-size contract; the micro when one full contract is over the budget">Full first</button>
+        </div>
+      </div>
+      <div class="acct-preset" id="acct-preset"></div>
+      <div class="acct-notes" id="acct-notes"></div>
+    </div>
+  </aside>
+  <div class="acct-scrim" id="acct-scrim"></div>
+  <div class="main">
+  <div class="ctlrow hidden" id="bt-controls">
     <label>From <input type="date" id="bt-from"></label>
     <label>To <input type="date" id="bt-to"></label>
-    <button id="bt-run-btn" class="run-inline">▶ Run backtest</button>
+    <button id="bt-run-btn" class="run">Run backtest</button>
     <span id="bt-status"></span>
     <span id="bt-freshness" style="display:none;"></span>
-  </div>
-  <!-- Progress of the run in flight. Same markup and styling as the
-       dashboard's, driven by the same /api/backtest/status polling. -->
-  <div class="bt-progress" id="bt-progress">
-    <div class="track"><div class="fill" id="bt-progress-fill"></div></div>
-    <span class="pct" id="bt-progress-pct"></span>
   </div>
   <div class="ctlrow">
     <label>Asset <select id="asset-filter"><option value="">All</option></select></label>
@@ -111,38 +180,63 @@
       </select>
     </label>
     <label><input type="checkbox" id="per-asset-toggle"> Per-asset lines</label>
+    <button type="button" class="iconbtn" id="refresh-btn" title="Reload the trades behind the curve" aria-label="Reload the trades behind the curve" style="margin-left:auto">↻</button>
   </div>
   <div class="summary" id="summary"></div>
   <div id="chart"><div class="empty">Loading…</div></div>
   <div class="legend" id="legend">
-    Cumulative net P&amp;L over time, plotted at each trade's exit, in R-multiples.
-    A strategy with <code>risk_frac</code> set instead plots a <b>$ compounding equity curve</b> (each trade risks risk_frac × balance-at-open).
+    Cumulative net P&amp;L over time, plotted at each trade's exit. Live = USD net of fees · Backtest = R-multiples.
+    A strategy with <code>risk_frac</code> set instead plots a <b>$ compounding equity curve</b> (each trade risks risk_frac × balance-at-open); there a per-asset line is the starting balance plus that asset's own dollars.
+    A run sized in whole contracts opens the <b>Account</b> panel: the bars under the curve are the dollars each trade put at risk (blue = micros, red = an order too wide for one contract, not placed).
+  </div>
+  </div>
   </div>
 </div>
 <script>
 let allTrades = [];
 let compoundMeta = null;   // engine-computed {risk_frac, account_size, final_balance, max_dd_frac, multiple}
-// Per-asset source overrides stamped in the run's sidecar ({asset: {files,
-// scale, offset}}), set when the run redirected an asset to another feed.
-// Used to label series and filter options with the feed actually underneath,
-// so an asset id never passes for data it wasn't graded on. Display only.
+// Per-asset source overrides stamped in the backtest sidecar ({asset: {files,
+// scale, offset}}), when the run redirected assets to other feeds . Used to label
+// series and filter options with the real feed. Display only.
 let runSources = null;
 
-// "ASSET (STEM)" when the run sourced this asset from other files, else the
+// "SPX_CFD (ES)" when the run sourced this asset from other files, else the
 // plain asset id. Labels/option text only — filter VALUES stay the asset id.
 function assetLabel(a) {
   const s = runSources && runSources[a];
   return s && s.files && s.files.length ? `${a} (${s.files.join("+")})` : a;
 }
-// This page charts a backtest run and nothing else; the constant stays so the
-// per-metric branches below read the same as elsewhere.
-const source = "backtest";
-// Which run this page charts, carried in from the trades page via ?trader=
-// (the dashboard's Equity link sets it). Empty means the server's default run,
-// which is what a direct /equity visit gets.
+const TRADER_SPEC = /*__TRADER_SPEC__*/null;
+// An account with no backtest side, and a viz with no live side.
+const CHARTLESS = !!TRADER_SPEC?.live_only;
+// What is at stake on the charted account (registry `env`): the same badge as
+// the trades page, so a demo curve is never read as real money.
+const ENV_NAMES = {live: "LIVE · real money", demo: "DEMO", paper: "PAPER"};
+if (ENV_NAMES[TRADER_SPEC?.env]) {
+  document.body.classList.add(`env-${TRADER_SPEC.env}`);
+  const badge = document.getElementById("env-badge");
+  badge.textContent = ENV_NAMES[TRADER_SPEC.env];
+  badge.hidden = false;
+}
+// A ?bt= link means backtest, as on the trades page: the stored choice only
+// decides when the link does not name a run.
+let source = !VizRuns.live ? "backtest" : CHARTLESS ? "live"
+  : (VizRuns.named ? "backtest"
+     : (localStorage.getItem("viz.source") || "live"));
+// Which live account this page charts, carried in from the trades page via
+// ?trader= (the dashboard's Equity link sets it). Without it /api/trades falls
+// back to the registry default, which would show one account's curve
+// from another's page. Empty = server default, kept for direct /equity visits.
 const TRADER = new URLSearchParams(location.search).get("trader") || "";
+// The trades page stamps its ?bt= setup onto the Equity link; echo it back so
+// returning restores the exact strategy/fill/dataset/window the user left,
+// instead of rebuilding it from localStorage (which silently coerces an
+// off-allowlist preset to the default).
+const BT = new URLSearchParams(location.search).get("bt") || "";
 document.getElementById("trades-link").href =
-  TRADER ? `/${encodeURIComponent(TRADER)}` : "/";
+  (TRADER ? `/${encodeURIComponent(TRADER)}` : "/")
+  + (BT ? `?bt=${encodeURIComponent(BT)}` : "");
+let instanceStatus = null;
 let chart = null;
 let series = [];   // {line, name, color}
 const ASSET_COLORS = [
@@ -200,8 +294,230 @@ function maxDrawdown(curve) {
   return dd;
 }
 
+// ── Account sizing ──────────────────────────────────────────────────────────
+// A run sized through a futures account trades whole contracts. The engine's
+// default rule (backtest-engine account.rs) is floor(risk / (stop distance ×
+// point value)) contracts, and a trade's R does not depend on its size, so the
+// page can re-size the run's graded trades for another capital, risk or
+// product without re-running it. What it cannot do is grade an order the run
+// never placed, or re-run the strategy's decisions.
+
+// Whole contracts `riskUsd` buys for a stop `riskPts` away: {n, micro}, or
+// null when it comes to none (the order is too wide for one contract).
+function sizeOrder(spec, riskPts, riskUsd, products) {
+  const buy = s => (s && riskPts > 0 && riskUsd > 0)
+    ? Math.floor(riskUsd / (riskPts * s.point_value) + 1e-9) : 0;
+  if (products === "micro") {
+    const m = buy(spec.micro);
+    return m > 0 ? { n: m, micro: true } : null;
+  }
+  const n = buy(spec);
+  if (n > 0) return { n, micro: false };
+  if (products === "full_first") {
+    const m = buy(spec.micro);
+    if (m > 0) return { n: m, micro: true };
+  }
+  return null;
+}
+
+// Re-size `trades` ({asset, open, close, risk, gross_r}) through account `a`
+// ({size, mode: "fixed"|"pct", risk, products}). In pct mode a trade's budget
+// is `risk`% of the balance realized when it opens. Returns one row per trade
+// (n = 0: too wide, not placed) and the close-ordered equity curve.
+function simulateAccount(trades, specs, a) {
+  const order = trades.map((_, i) => i)
+    .sort((x, y) => trades[x].open - trades[y].open || trades[x].close - trades[y].close);
+  const rows = new Array(trades.length);
+  let bal = a.size;
+  let pending = [];   // open trades: {close, usd}
+  for (const i of order) {
+    const t = trades[i];
+    const still = [];
+    for (const q of pending) { if (q.close <= t.open) bal += q.usd; else still.push(q); }
+    pending = still;
+    const budget = a.mode === "pct" ? bal * a.risk / 100 : a.risk;
+    const spec = specs[t.asset];
+    const sized = spec ? sizeOrder(spec, t.risk, budget, a.products) : null;
+    if (!sized) { rows[i] = { t, n: 0, micro: false, usd: 0, budget, atRisk: 0, fee: 0 }; continue; }
+    const c = sized.micro ? spec.micro : spec;
+    const usd = (t.gross_r * t.risk * c.point_value - c.round_turn) * sized.n;
+    rows[i] = { t, n: sized.n, micro: sized.micro, usd, budget,
+                atRisk: t.risk * c.point_value * sized.n, fee: c.round_turn * sized.n };
+    pending.push({ close: t.close, usd });
+  }
+  const byClose = new Map();
+  for (const r of rows) if (r.n > 0) byClose.set(r.t.close, (byClose.get(r.t.close) || 0) + r.usd);
+  let eq = a.size, peak = a.size, maxDDFrac = 0;
+  const curve = [...byClose.entries()].sort((x, y) => x[0] - y[0]).map(([time, usd]) => {
+    eq += usd;
+    if (eq > peak) peak = eq;
+    if (peak > 0) maxDDFrac = Math.max(maxDDFrac, (peak - eq) / peak);
+    return { time, value: eq };
+  });
+  return { rows, curve, start: a.size, final: eq, maxDDFrac,
+           tooWide: rows.filter(r => r.n === 0).length,
+           fees: rows.reduce((x, r) => x + r.fee, 0) };
+}
+
+let sizing = null;       // /api/backtest/sizing payload, when the run has an account
+let sizingOff = null;    // why the controls are off although the run has an account
+let acctPreset = null;   // the account the run itself used
+let acct = null;         // the account the page is showing
+const PRODUCT_NAMES = { full: "full", micro: "micro", full_first: "full first" };
+const money0 = x => "$" + Math.round(x).toLocaleString();
+function acctText(a) {
+  const risk = a.mode === "pct" ? `${+a.risk.toFixed(3)}% of balance` : `$${(+a.risk.toFixed(2)).toLocaleString()} fixed`;
+  return `${money0(a.size)} · ${risk} · ${PRODUCT_NAMES[a.products] || a.products}`;
+}
+function acctModified() {
+  return !!(acct && acctPreset) && ["size", "mode", "risk", "products"].some(k => acct[k] !== acctPreset[k]);
+}
+// ?acct=<capital>,<fixed|pct>:<risk>,<products>, kept beside the page's other params.
+function parseAcct(raw) {
+  const m = (raw || "").match(/^([\d.]+),(fixed|pct):([\d.]+),(full|micro|full_first)$/);
+  if (!m) return null;
+  const a = { size: +m[1], mode: m[2], risk: +m[3], products: m[4] };
+  return a.size > 0 && a.risk > 0 ? a : null;
+}
+function syncAcctUrl() {
+  const qs = new URLSearchParams(location.search);
+  if (acctModified()) qs.set("acct", `${acct.size},${acct.mode}:${acct.risk},${acct.products}`);
+  else qs.delete("acct");
+  const q = qs.toString().replace(/%C3%97/gi, "×").replace(/%40/g, "@").replace(/%2F/gi, "/")
+    .replace(/%2C/gi, ",").replace(/%3A/gi, ":");
+  history.replaceState(null, "", location.pathname + (q ? "?" + q : ""));
+}
+
+async function loadSizing() {
+  sizing = null; sizingOff = null; acctPreset = null;
+  if (source === "backtest") {
+    try {
+      const d = await (await fetch("/api/backtest/sizing?run=" + VizRuns.id)).json();
+      if (d.available) sizing = d;
+    } catch (e) { console.warn("sizing fetch failed", e); }
+  }
+  if (sizing) {
+    const a = sizing.account;
+    acctPreset = { size: a.size, mode: "fixed", risk: a.risk_usd, products: a.products };
+    // The page's maths must reproduce the run before it is allowed to vary it.
+    const own = simulateAccount(sizing.trades, sizing.specs, acctPreset);
+    const same = own.rows.every(r => r.n === r.t.contracts && r.micro === r.t.micro)
+      && Math.abs(own.final - a.final_balance) < 0.01;
+    if (!same) {
+      sizingOff = "This run's sizes do not follow the account's default rule (the strategy "
+        + "sizes its own orders, or the contract specs changed since the run), so they cannot be re-sized here.";
+    }
+    // Keep the user's settings across a reload of the same data; else the link's, else the run's.
+    if (!acct || sizingOff) acct = (!sizingOff && parseAcct(new URLSearchParams(location.search).get("acct"))) || { ...acctPreset };
+  } else {
+    acct = null;
+  }
+  renderAcctPanel();
+}
+
+function renderAcctPanel() {
+  const el = document.getElementById("acct");
+  el.hidden = !sizing;
+  if (!sizing) return;
+  const off = !!sizingOff;
+  const mod = acctModified();
+  el.classList.toggle("modified", mod);
+  const sizeEl = document.getElementById("acct-size");
+  const riskEl = document.getElementById("acct-risk");
+  if (document.activeElement !== sizeEl) sizeEl.value = acct.size;
+  if (document.activeElement !== riskEl) riskEl.value = acct.risk;
+  sizeEl.disabled = riskEl.disabled = off;
+  sizeEl.classList.toggle("changed", acct.size !== acctPreset.size);
+  riskEl.classList.toggle("changed", acct.risk !== acctPreset.risk || acct.mode !== acctPreset.mode);
+  document.getElementById("acct-risk-unit").textContent = acct.mode === "pct" ? "%" : "$";
+  for (const [id, key] of [["acct-mode", "mode"], ["acct-products", "products"]]) {
+    const g = document.getElementById(id);
+    g.classList.toggle("changed", acct[key] !== acctPreset[key]);
+    g.querySelectorAll("button").forEach(b => {
+      b.classList.toggle("active", b.dataset.v === acct[key]);
+      b.disabled = off;
+    });
+  }
+  const preset = document.getElementById("acct-preset");
+  preset.textContent = `This run: ${acctText(acctPreset)}`;
+  if (mod) {
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.textContent = "reset";
+    reset.addEventListener("click", () => { acct = { ...acctPreset }; acctChanged(); });
+    preset.append(" · ", reset);
+  }
+  document.getElementById("acct-rail").innerHTML = `<b>Account</b> &nbsp; <span></span>`;
+  document.querySelector("#acct-rail span").textContent = acctText(acct);
+}
+
+// Notes under the controls: what the current settings leave out, and what
+// re-sizing cannot know.
+function renderAcctNotes(sim) {
+  const el = document.getElementById("acct-notes");
+  el.textContent = "";
+  const add = (text, warn) => {
+    const d = document.createElement("div");
+    if (warn) d.className = "warn";
+    d.textContent = text;
+    el.appendChild(d);
+  };
+  if (sizingOff) { add(sizingOff, true); return; }
+  if (sim && sim.tooWide) {
+    add(`${sim.tooWide} of ${sim.rows.length} orders are too wide for one contract at these settings and are not placed.`, true);
+  }
+  const a = sizing.account;
+  if (a.too_wide_for_one_contract) {
+    add(`The run left out ${a.too_wide_for_one_contract} orders as too wide at its own budget and never graded them. `
+      + `A larger budget here cannot bring them back; that takes a re-run.`);
+  }
+  if (a.netted) add(`${a.netted} trades were netted in the run; re-sizing ignores netting.`);
+  add("Sizes are recomputed from the run's graded trades. The strategy's decisions are not re-run.");
+}
+
+function acctChanged() {
+  renderAcctPanel();
+  syncAcctUrl();
+  render();
+}
+
+function initAcctPanel() {
+  const el = document.getElementById("acct");
+  const narrow = () => window.matchMedia("(max-width: 700px)").matches;
+  const setFolded = (folded, remember = true) => {
+    el.classList.toggle("collapsed", folded);
+    if (remember && !narrow()) localStorage.setItem("viz.acct.folded", folded ? "1" : "");
+  };
+  setFolded(narrow() || localStorage.getItem("viz.acct.folded") === "1", false);
+  document.getElementById("acct-fold").addEventListener("click", e => { e.stopPropagation(); setFolded(true); });
+  el.addEventListener("click", () => { if (el.classList.contains("collapsed")) setFolded(false); });
+  document.getElementById("acct-scrim").addEventListener("click", () => setFolded(true));
+  const num = (id, key) => document.getElementById(id).addEventListener("input", e => {
+    const v = parseFloat(e.target.value);
+    if (!acct || !(v > 0)) return;
+    acct[key] = v;
+    acctChanged();
+  });
+  num("acct-size", "size");
+  num("acct-risk", "risk");
+  document.getElementById("acct-mode").addEventListener("click", e => {
+    const v = e.target.dataset && e.target.dataset.v;
+    if (!v || !acct || v === acct.mode) return;
+    // Carry the budget across the switch: the same dollars at the starting balance.
+    acct.risk = v === "pct" ? +(acct.risk / acct.size * 100).toFixed(4) : +(acct.size * acct.risk / 100).toFixed(2);
+    acct.mode = v;
+    acctChanged();
+  });
+  document.getElementById("acct-products").addEventListener("click", e => {
+    const v = e.target.dataset && e.target.dataset.v;
+    if (!v || !acct || v === acct.products) return;
+    acct.products = v;
+    acctChanged();
+  });
+}
+
 // Compounding is a STRATEGY/engine concern: a backtest whose strategy set
-// `risk_frac > 0` (e.g. live_compound.toml) embeds a dollar equity curve in the
+// `risk_frac > 0` embeds a dollar equity curve in the
 // sidecar — per-trade `equity` plus the `compound` summary (compoundMeta). The
 // page just plots it; there is no client-side knob. Active only on the backtest
 // source when that data is present and the view is unfiltered (the embedded
@@ -209,6 +525,16 @@ function maxDrawdown(curve) {
 function compoundActive(trades) {
   return source === "backtest" && compoundMeta != null &&
     trades.length === allTrades.length && trades.every(t => t.equity != null);
+}
+
+// `start` plus the running sum of the trades' own dollars, at each exit.
+function buildDollarCurve(trades, start) {
+  const pts = trades.filter(t => t.exit_epoch != null && t.pnl_dollars != null)
+    .sort((a, b) => a.exit_epoch - b.exit_epoch);
+  const byTime = new Map();
+  let bal = start;
+  for (const t of pts) { bal += t.pnl_dollars; byTime.set(t.exit_epoch, bal); }
+  return [...byTime.entries()].map(([time, value]) => ({ time, value }));
 }
 
 // Plot the engine-embedded per-trade equity as the $ balance curve.
@@ -230,6 +556,10 @@ function buildCompoundCurve(trades) {
 }
 
 function renderSummary(trades, curve, compound) {
+  if (instanceStatus && (!trades.length || instanceStatus.state !== "ready")) {
+    document.getElementById("summary").textContent = `${instanceStatus.label} · ${instanceStatus.state} · account PnL / positions unknown`;
+    return;
+  }
   const wins = trades.filter(t => t.outcome === "win").length;
   const losses = trades.filter(t => t.outcome === "loss").length;
   const resolved = wins + losses;
@@ -272,18 +602,10 @@ function ensureChart() {
     rightPriceScale: { borderColor: "#3a3a38" },
     crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
   });
-  // Observe the BOX, not the window: on a phone the container changes size
-  // for reasons a resize event never fires for — the URL bar collapsing as you
-  // scroll, an orientation change that lands mid-frame.
-  const refit = () => {
-    if (!container.clientWidth || !container.clientHeight) return;
-    chart.resize(container.clientWidth, container.clientHeight);
-  };
-  if (window.ResizeObserver) {
-    new ResizeObserver(refit).observe(container);
-  } else {
-    window.addEventListener("resize", refit);
-  }
+  // The account panel folding changes the chart's width without a window resize.
+  new ResizeObserver(() => {
+    if (chart) chart.resize(container.clientWidth, container.clientHeight);
+  }).observe(container);
 }
 
 function clearSeries() {
@@ -312,9 +634,14 @@ function render() {
   if (asset) filtered = filtered.filter(t => t.asset === asset);
   if (direction) filtered = filtered.filter(t => t.direction === direction);
 
+  const showPerAsset = perAsset && !asset;
+  // A run with an account, unfiltered: the page sizes it (see simulateAccount).
+  if (source === "backtest" && sizing && !sizingOff && filtered.length === allTrades.length) {
+    renderSized(showPerAsset);
+    return;
+  }
+  if (sizing) renderAcctNotes(null);
   const compound = compoundActive(filtered);
-  // Per-asset lines are meaningless under one shared compounding account.
-  const showPerAsset = perAsset && !asset && !compound;
 
   let overall, compoundResult = null;
   if (compound) {
@@ -336,7 +663,23 @@ function render() {
   clearSeries();
 
   if (compound) {
-    addLine(`Equity ($, ${(compoundResult.f * 100).toFixed(1)}% comp)`, overall, "#e8c14a");
+    // Per-asset lines on a shared $ account: each asset's own realized
+    // dollars added to the starting balance, so they share the equity axis
+    // and their gains over the start sum to the account's.
+    let equityColor = "#e8c14a";
+    if (showPerAsset && filtered.every(t => t.pnl_dollars != null)) {
+      equityColor = "#ebe9e2";   // the asset palette has its own yellow
+      const byAsset = new Map();
+      for (const t of filtered) {
+        if (!byAsset.has(t.asset)) byAsset.set(t.asset, []);
+        byAsset.get(t.asset).push(t);
+      }
+      [...byAsset.keys()].sort().forEach((a, i) => {
+        const curve = buildDollarCurve(byAsset.get(a), compoundResult.start);
+        if (curve.length) addLine(assetLabel(a), curve, ASSET_COLORS[i % ASSET_COLORS.length]);
+      });
+    }
+    addLine(`Equity ($, ${(compoundResult.f * 100).toFixed(1)}% comp)`, overall, equityColor);
     chart.timeScale().fitContent();
     return;
   }
@@ -359,58 +702,138 @@ function render() {
   chart.timeScale().fitContent();
 }
 
+// The equity page of a whole-contract run under the panel's account.
+function renderSized(showPerAsset) {
+  const sim = simulateAccount(sizing.trades, sizing.specs, acct);
+  renderAcctNotes(sim);
+  const taken = sim.rows.filter(r => r.n > 0);
+  const wins = taken.filter(r => r.usd > 0).length;
+  const losses = taken.filter(r => r.usd < 0).length;
+  const net = sim.final - sim.start;
+  const cls = net >= 0 ? "pos" : "neg";
+  const full = taken.filter(r => !r.micro).reduce((x, r) => x + r.n, 0);
+  const micro = taken.filter(r => r.micro).reduce((x, r) => x + r.n, 0);
+  document.getElementById("summary").innerHTML = `
+    <span><b>${taken.length}</b> trades</span>
+    <span><b>${wins}</b> W · <b>${losses}</b> L</span>
+    <span>Final: <b class="${cls}">${money0(sim.final)}</b> (<b>${(sim.final / sim.start).toFixed(2)}×</b>)</span>
+    <span>Net: <b class="${cls}">${net >= 0 ? "+" : "−"}${money0(Math.abs(net))}</b></span>
+    <span>Max DD: <b class="neg">${(sim.maxDDFrac * 100).toFixed(1)}%</b></span>
+    <span>Contracts: <b>${full}</b> full · <b>${micro}</b> micro</span>
+    <span>Fees: <b>${money0(sim.fees)}</b></span>
+    ${sim.tooWide ? `<span>Too wide: <b class="neg">${sim.tooWide}</b></span>` : ""}`;
+  const container = document.getElementById("chart");
+  if (!sim.curve.length) {
+    if (chart) clearSeries();
+    container.innerHTML = `<div class="empty">No order fits one contract at these settings.</div>`;
+    chart = null;
+    return;
+  }
+  ensureChart();
+  clearSeries();
+  // Dollars each trade put at risk, as bars along the bottom: shows where
+  // whole contracts round the budget down and where compounding steps up.
+  const bars = new Map();
+  for (const r of sim.rows) {
+    const b = bars.get(r.t.close) || { value: 0, micro: false, dropped: 0 };
+    if (r.n > 0) { b.value += r.atRisk; b.micro = b.micro || r.micro; }
+    else b.dropped += r.budget;
+    bars.set(r.t.close, b);
+  }
+  const hist = chart.addHistogramSeries({
+    priceScaleId: "risk", priceLineVisible: false, lastValueVisible: false,
+    priceFormat: { type: "price", precision: 0, minMove: 1 },
+  });
+  chart.priceScale("risk").applyOptions({ scaleMargins: { top: 0.86, bottom: 0 } });
+  chart.priceScale("right").applyOptions({ scaleMargins: { top: 0.06, bottom: 0.2 } });
+  hist.setData([...bars.entries()].sort((x, y) => x[0] - y[0]).map(([time, b]) => (
+    b.value > 0 ? { time, value: b.value, color: b.micro ? "#3d6ea8" : "#8b8a82" }
+                : { time, value: b.dropped, color: "#ff5d52" })));
+  series.push({ line: hist, name: "At risk ($)", color: "#8b8a82" });
+  if (acctModified()) {
+    const own = simulateAccount(sizing.trades, sizing.specs, acctPreset);
+    addLine("This run's account", own.curve, "#5a5955");
+  }
+  if (showPerAsset) {
+    const byAsset = new Map();
+    for (const r of taken) {
+      if (!byAsset.has(r.t.asset)) byAsset.set(r.t.asset, []);
+      byAsset.get(r.t.asset).push({ exit_epoch: r.t.close, pnl_dollars: r.usd });
+    }
+    [...byAsset.keys()].sort().forEach((a, i) => {
+      const curve = buildDollarCurve(byAsset.get(a), sim.start);
+      if (curve.length) addLine(assetLabel(a), curve, ASSET_COLORS[i % ASSET_COLORS.length]);
+    });
+  }
+  addLine("Equity ($)", sim.curve, showPerAsset ? "#ebe9e2" : "#e8c14a");
+  chart.timeScale().fitContent();
+}
+
 async function loadTrades({refresh = false} = {}) {
   const btn = document.getElementById("refresh-btn");
-  const prevLabel = btn.textContent;
-  if (refresh) {
-    btn.disabled = true;
-    btn.textContent = "Refreshing…";
-  }
+  if (refresh) btn.disabled = true;
   try {
     const qs = new URLSearchParams({source});
     if (TRADER) qs.set("trader", TRADER);
+    if (refresh && source === "live") qs.set("refresh", "1");
+    if (source === "backtest") {
+      qs.set("run", await VizRuns.pick());
+      const u = new URL(location.href);
+      u.searchParams.set("run", VizRuns.id);
+      history.replaceState(null, "", u);
+    }
     const resp = await fetch(`/api/trades?${qs}`);
     const data = await resp.json();
+    if (!resp.ok || (TRADER_SPEC?.verified_source && data.instance_id !== TRADER_SPEC.instance_id)) throw new Error("Source identity mismatch or unavailable");
+    instanceStatus = data.source_status || null;
     allTrades = data.trades;
     // Engine-embedded compounding summary (present when the strategy set
     // risk_frac>0); null otherwise. When set, the page plots the $ equity curve.
-    compoundMeta = data.compound || null;
-    runSources = data.sources || null;
-    document.title = "Backtest Equity";
-    document.getElementById("page-title").textContent = "Backtest Equity Curve";
+    compoundMeta = (source === "backtest" && data.compound) || null;
+    runSources = (source === "backtest" && data.sources) || null;
+    // Name the account being charted (server label) so live curves are never ambiguous about whose money it is.
+    const who = source !== "backtest" && data.trader_label ? ` — ${data.trader_label}` : "";
+    // "Live" here means not-a-backtest. An account with no backtest source has
+    // nothing to contrast it with, and on a demo book the word reads as a claim
+    // about the money — the badge makes that claim, so the title drops it.
+    const kind = source === "backtest" ? "Backtest " : (CHARTLESS ? "" : "Live ");
+    document.title = `${kind}Equity${who}`;
+    // The top bar names the account being charted; a backtest has none.
+    document.getElementById("page-title").textContent =
+      source !== "backtest" && data.trader_label ? data.trader_label : "";
     const assets = [...new Set(allTrades.map(t => t.asset))].sort();
     const cur = document.getElementById("asset-filter").value;
     document.getElementById("asset-filter").innerHTML =
       `<option value="">All</option>` +
       assets.map(a => `<option value="${a}"${a === cur ? " selected" : ""}>${assetLabel(a)}</option>`).join("");
     updateBacktestStatus(data.exists, data.generated_at, data.freshness);
+    await loadSizing();
+    render();
+  } catch (error) {
+    if (!TRADER_SPEC?.verified_source) throw error;
+    allTrades = [];
+    instanceStatus = {label: TRADER, state: "unreachable"};
     render();
   } finally {
-    if (refresh) {
-      btn.disabled = false;
-      btn.textContent = prevLabel;
-    }
+    if (refresh) btn.disabled = false;
   }
 }
 
-// `generated_at` of the report the chart currently shows; see resyncBacktest.
-let loadedGeneratedAt = null;
-
 function updateBacktestStatus(exists, generatedAt, freshness) {
-  loadedGeneratedAt = exists ? generatedAt : null;
+  if (source !== "backtest") return;
   const el = document.getElementById("bt-status");
   if (!exists) {
     el.textContent = "No backtest yet — click Run.";
   } else {
     el.textContent = `Last run: ${fmtAgo(generatedAt)}`;
   }
-  // Flag a run built on incomplete local data: an asset whose candles stop
-  // short silently drops the trades it would have taken after that point, and
-  // the resulting sidecar looks no different from a complete one.
+  // Flag when the last run was built on incomplete local data — a lagging
+  // asset or interior gap silently drops just-formed trades from the backtest.
+  // Without this a stale sidecar looks fine.
   const warn = document.getElementById("bt-freshness");
   if (warn) {
     if (freshness && freshness.stale) {
-      warn.textContent = `⚠ built on incomplete data: ${freshness.reason} — re-run once the missing candles are in place`;
+      warn.textContent = `⚠ built on incomplete data: ${freshness.reason} — re-run once the collector backfills`;
       warn.style.display = "";
     } else {
       warn.style.display = "none";
@@ -418,271 +841,40 @@ function updateBacktestStatus(exists, generatedAt, freshness) {
   }
 }
 
-// ══ Durable runs ════════════════════════════════════════════════════════
-// A run belongs to the SERVER: /api/backtest/run returns as soon as the
-// subprocess is spawned, and everything after that is read back from
-// /api/backtest/status. Leaving the page cannot interrupt a run, and coming
-// back means asking the server what is going on — which is all the code
-// below does. The run_id is kept so an outcome that landed while this page
-// was away reads as "your run", not as a result from nowhere.
-const BT_RUN_KEY = "viz.btRunId";
-
-function rememberRun(id) {
-  try {
-    if (id) localStorage.setItem(BT_RUN_KEY, id);
-    else localStorage.removeItem(BT_RUN_KEY);
-  } catch (e) { /* private mode: we lose the wording, not the run */ }
-}
-function rememberedRun() {
-  try { return localStorage.getItem(BT_RUN_KEY) || ""; } catch (e) { return ""; }
-}
-
-let btPollTimer = null;
-// The in-flight watch, if any. Doubles as the "already attached" flag.
-let btWatch = null;
-// Whether some entry point already owns the control row. Claimed
-// SYNCHRONOUSLY, before anything awaits: `btWatch` is only set after a status
-// fetch, so a check made before it lets two entrants through. A bfcache
-// restore fires visibilitychange AND pageshow, and either can land inside
-// runBacktest between its POST and its own poll.
-let btBusy = false;
-
-// Run `fn` as the sole owner of the control row, or do nothing if it is taken.
-async function claimRunRow(fn) {
-  if (btBusy) return;
-  btBusy = true;
-  try {
-    return await fn();
-  } finally {
-    btBusy = false;
-  }
-}
-
-function showBtProgress(on) {
-  const p = document.getElementById("bt-progress");
-  p.classList.toggle("active", on);
-  if (!on) {
-    p.classList.remove("indeterminate");
-    document.getElementById("bt-progress-fill").style.width = "0%";
-    document.getElementById("bt-progress-pct").textContent = "";
-  }
-}
-
-function setBtProgress(fraction, etaSeconds, elapsedSeconds, segLabel) {
-  const p = document.getElementById("bt-progress");
-  const pct = document.getElementById("bt-progress-pct");
-  const seg = segLabel ? ` · ${segLabel}` : "";
-  // The estimate undershot: stop pretending to know a fraction and shimmer.
-  const overrun = etaSeconds && elapsedSeconds && elapsedSeconds > etaSeconds * 1.05;
-  if (overrun && fraction < 1) {
-    p.classList.add("indeterminate");
-    pct.textContent = `~${Math.round(elapsedSeconds)}s elapsed${seg}`;
-  } else {
-    p.classList.remove("indeterminate");
-    const w = Math.max(0, Math.min(1, fraction)) * 100;
-    document.getElementById("bt-progress-fill").style.width = w.toFixed(1) + "%";
-    pct.textContent = Math.round(w) + "%" + seg;
-  }
-}
-
-async function fetchBtStatus() {
-  // no-store: a poll answered from cache would freeze the bar on a stale frame.
-  return await (await fetch("/api/backtest/status", {cache: "no-store"})).json();
-}
-
-function segLabelOf(s) {
-  return (s.segments_total || 1) > 1
-    ? `year ${Math.min((s.segments_done || 0) + 1, s.segments_total)}/${s.segments_total}`
-    : "";
-}
-
-// Poll until the server stops reporting a live run. Resolves with the terminal
-// status. A failed poll is NOT terminal — a phone that lost signal mid-run has
-// to find the run again when it returns, not conclude it died.
-function pollBacktest() {
-  if (btWatch) return btWatch;
-  btWatch = new Promise((resolve) => {
-    // The interval handle THIS watch owns. Ticks overlap — the interval is 1s
-    // and a fetch has no timeout — so a slow tick can land after its own watch
-    // is over and a NEW run has started. By then `btPollTimer` names the new
-    // run's interval, and letting the stale answer settle would clear the new
-    // run's timer, drop its watch and resolve a promise that is already
-    // settled: the bar freezes and Run stays disabled until a reload. A tick
-    // that is not from the current watch is simply dropped.
-    let timer = null;
-    const current = () => timer !== null && btPollTimer === timer;
-    const tick = async () => {
-      let s;
-      try { s = await fetchBtStatus(); }
-      catch (e) { console.warn("status poll failed", e); return; }
-      if (!current()) return;
-      if (s.running) {
-        setBtProgress(s.progress ?? 0, s.eta_seconds, s.elapsed_seconds, segLabelOf(s));
-        return;
-      }
-      clearInterval(timer);
-      btPollTimer = null;
-      btWatch = null;
-      resolve(s);
-    };
-    timer = setInterval(tick, 1000);
-    btPollTimer = timer;
-    tick();
+function setSource(next) {
+  if (CHARTLESS && next !== "live") return;
+  if (source === next) return;
+  source = next;
+  localStorage.setItem("viz.source", source);
+  document.querySelectorAll(".source-toggle .seg").forEach(el => {
+    el.classList.toggle("active", el.dataset.source === source);
   });
-  return btWatch;
+  document.getElementById("bt-controls").classList.toggle("hidden", source !== "backtest");
+  VizRuns.use(source === "backtest");
+  loadTrades();
 }
 
-// HTML-escape for interpolating server text (a backtest's stderr tail, mostly)
-// into innerHTML. Same helper, same name and same set as the dashboard's.
-const esc = s => String(s ?? "—").replace(/[&<>"']/g, c =>
-  ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-
-// Turn a terminal status into what the control row says, pulling in the result
-// when there is one. `note` is appended on success — it is how a page that was
-// away says so.
-async function reportOutcome(s, note, {reload = true} = {}) {
-  const status = document.getElementById("bt-status");
-  // The note says whose run this was and what to do about it, so it belongs on
-  // a failure too: without it a foreign run's error reads as the user's own.
-  const tail = note ? ` <span class="stale">· ${esc(note)}</span>` : "";
-  if (s.run_id && s.run_id === rememberedRun()) rememberRun("");
-  if (s.status === "interrupted") {
-    // Half a run is not a result: say so rather than charting a sidecar that
-    // belongs to some earlier run.
-    status.innerHTML = `<span class="stale">Interrupted: ${esc(s.error || "the run did not finish")}</span>` + tail;
-    return;
-  }
-  if (s.status === "error" || s.error) {
-    status.innerHTML = `<span class="stale">Failed: ${esc((s.error || "unknown error").slice(0, 200))}</span>` + tail;
-    console.error(s.error);
-    return;
-  }
-  // `reload: false` is for the caller that has just loaded the trades itself.
-  if (reload) await loadTrades();  // rewrites the row as "Last run: …"
-  if (tail) status.insertAdjacentHTML("beforeend", tail);
-}
-
-// Watch a run already in flight — ours or one started elsewhere — and report
-// how it ends.
-async function attachToRun(s) {
-  const btn = document.getElementById("bt-run-btn");
-  const status = document.getElementById("bt-status");
-  const mine = !!s.run_id && s.run_id === rememberedRun();
-  btn.disabled = true;
-  status.textContent = mine ? "Running…" : "Attached to a run already in progress";
-  showBtProgress(true);
-  setBtProgress(s.progress ?? 0, s.eta_seconds, s.elapsed_seconds, segLabelOf(s));
-  try {
-    await reportOutcome(await pollBacktest(), mine ? "" : "started elsewhere");
-  } finally {
-    showBtProgress(false);
-    btn.disabled = false;
-  }
-}
-
-// Ask the server what is happening and join in. Called at load and every time
-// the page comes back to the foreground.
-// `justLoaded` says the caller has already loaded the trades, so an outcome
-// that is already terminal needs only its note rather than a second identical
-// round trip.
-function resyncBacktest({justLoaded = false} = {}) {
-  return claimRunRow(async () => {
-    let s;
-    try { s = await fetchBtStatus(); }
-    catch (e) { console.warn("backtest resync failed", e); return; }
-    if (s.running) { await attachToRun(s); return; }
-    if (s.run_id && s.run_id === rememberedRun()) {
-      // `justLoaded` alone is not enough: the run can finish between that load
-      // and this status fetch, leaving the PREVIOUS result on screen under a
-      // "finished while you were away" note. Skip the reload only when what is
-      // charted is the report this outcome is about.
-      const showing = justLoaded && s.generated_at != null
-        && s.generated_at === loadedGeneratedAt;
-      await reportOutcome(s, "finished while you were away", {reload: !showing});
-    }
-  });
-}
-
-// The status of whatever took the slot from us. A refusal marked `pending`
-// means the launch that beat us is still validating and has not seeded its
-// record yet, so /api/backtest/status would answer with the PREVIOUS run —
-// attaching to that shows an old result under a "that was another run" note,
-// for a run that started a moment later. Wait for the real one to appear. If
-// the launch that beat us turns out to fail validation, nothing ever appears
-// and the timeout falls through to telling the user to press Run again.
-async function liveRunAfter409(refusal) {
-  const deadline = Date.now() + 3000;
-  for (;;) {
-    let s;
-    try {
-      s = await fetchBtStatus();
-    } catch (e) {
-      // Null means "we never found out", which the caller has to say out loud
-      // rather than leave a stale "Running…" standing.
-      console.warn("status fetch after a 409 failed", e);
-      return null;
-    }
-    if (!refusal.pending || s.running || Date.now() >= deadline) return s;
-    await new Promise(r => setTimeout(r, 200));
-  }
-}
-
-function runBacktest() {
-  return claimRunRow(launchBacktest);
-}
-
-async function launchBacktest() {
+async function runBacktest() {
   const btn = document.getElementById("bt-run-btn");
   const status = document.getElementById("bt-status");
   const from = document.getElementById("bt-from").value;
   const to = document.getElementById("bt-to").value;
   btn.disabled = true;
-  status.textContent = "Running…";
+  status.textContent = "Running...";
   try {
     const resp = await fetch("/api/backtest/run", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({from, to}),
+      body: JSON.stringify({from, to, project: VizRuns.project === "all" ? undefined : VizRuns.project}),
     });
     const data = await resp.json();
-    if (resp.status === 409) {
-      // A run is already in flight, so ours never started. Attach to that one
-      // rather than reporting a failure the user did not cause — and do NOT
-      // remember its id, or a run somebody else started would be labeled as
-      // ours.
-      const live = await liveRunAfter409(data);
-      if (live && live.running) { await attachToRun(live); return; }
-      if (!live) {
-        // The refusal is the last thing we heard from the server. We know our
-        // launch did not start; we do not know what took the slot, and the row
-        // is still showing the "Running…" it was given a moment ago — which is
-        // now the one thing we are sure is false. Say so instead. Whatever is
-        // actually going on gets picked up by the next resync, on the next
-        // foregrounding or reload.
-        status.innerHTML = `<span class="stale">Could not reach the server — `
-          + `your run did not start. Check the connection and press Run again.</span>`;
-        return;
-      }
-      // Nothing is running: either that run finished between our POST and this
-      // look, or the launch that beat us failed its own validation. Ours did
-      // not start either way, and nothing of ours failed.
-      await reportOutcome(live, "that was another run — press Run again to launch yours");
-      return;
-    }
     if (!resp.ok) {
-      status.innerHTML = `<span class="stale">Failed: ${esc(String(data.error || resp.status))}</span>`;
+      status.textContent = `Failed: ${data.error || resp.status}`;
       console.error(data);
       return;
     }
-    // Remember the handle BEFORE watching, so a tab closed a second later
-    // still comes back knowing which run to ask about.
-    rememberRun(data.run_id);
-    showBtProgress(true);
-    setBtProgress(0, data.eta_seconds, 0);
-    if (data.eta_seconds) status.textContent = `Running… (~${Math.round(data.eta_seconds)}s)`;
-    await reportOutcome(await pollBacktest(), "");
+    await loadTrades();
   } finally {
-    showBtProgress(false);
     btn.disabled = false;
   }
 }
@@ -703,28 +895,26 @@ async function initBacktestDates() {
   document.getElementById("bt-to").value = to;
 }
 
+function initSourceToggle() {
+  if (CHARTLESS) document.querySelector(".source-toggle").style.display = "none";
+  document.querySelectorAll(".source-toggle .seg").forEach(el => {
+    el.classList.toggle("active", el.dataset.source === source);
+    el.addEventListener("click", () => setSource(el.dataset.source));
+  });
+  document.getElementById("bt-controls").classList.toggle("hidden", source !== "backtest");
+}
+
 document.getElementById("asset-filter").addEventListener("change", render);
 document.getElementById("direction-filter").addEventListener("change", render);
 document.getElementById("per-asset-toggle").addEventListener("change", render);
 document.getElementById("refresh-btn").addEventListener("click", () => loadTrades({refresh: true}));
 document.getElementById("bt-run-btn").addEventListener("click", runBacktest);
 
-// A run outlives the tab, so the page re-asks whenever it regains the
-// foreground — not only on a cold load. `visibilitychange` covers a phone
-// waking up or a tab being switched back to; `pageshow` with `persisted`
-// covers iOS Safari restoring the page from the back/forward cache with its
-// timers frozen.
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") resyncBacktest();
-});
-window.addEventListener("pageshow", (e) => { if (e.persisted) resyncBacktest(); });
-
-initBacktestDates();
-// resync runs after the first load so it reports an outcome INTO a row the
-// load has already written, rather than racing it — and is told so, so it
-// appends to that row instead of loading the same trades again.
-const bootResync = () => resyncBacktest({justLoaded: true});
-loadTrades().then(bootResync, bootResync);
+initSourceToggle();
+VizRuns.use(source === "backtest");
+initAcctPanel();
+if (!CHARTLESS) initBacktestDates();
+loadTrades();
 </script>
 </body>
 </html>

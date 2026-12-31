@@ -28,6 +28,6 @@ ensemble_runs/
 /data
 
 # Private strategy presets, cloned from a separate private repo (see README
-# "Private strategies"). The demo presets beside it are committed; everything
+# "Private strategies"). The example presets beside it are committed; everything
 # under this directory is not, and must never be.
 /config/strategy/private/

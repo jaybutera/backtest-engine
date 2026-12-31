@@ -1,0 +1,51 @@
+# 15-minute channel breakout: buy a close above the highest high of the last
+# N bars, sell a close below the lowest low. A textbook rule. N = 40 here.
+factory = "rhai"
+assets = ["ES", "NQ", "GC"]
+roll_adjust = true
+
+# Whole contracts, one net position per contract (README, "The account").
+[account]
+size = 50000
+risk_usd = 250
+products = "full_first"   # the micro when one full contract is over the budget
+
+[[contract]]
+asset = "ES"
+point_value = 50.0
+round_turn = 4.30
+schedule = "futures_full"
+micro = { point_value = 5.0, round_turn = 1.90 }
+
+[[contract]]
+asset = "NQ"
+point_value = 20.0
+round_turn = 4.30
+schedule = "futures_full"
+micro = { point_value = 2.0, round_turn = 1.90 }
+
+[[contract]]
+asset = "GC"
+point_value = 100.0
+round_turn = 5.30
+schedule = "futures_full"
+micro = { point_value = 10.0, round_turn = 2.40 }
+
+[strategy]
+script = "../../scripts/rhai/channel_breakout.rhai"
+script_history = 8
+min_score = 0.0
+rr = 2.0            # the script sets its own geometry; the engine knob is required
+max_hold = 4000000000   # no hold timeout: exits are the stop, the target and the close
+fees = true
+
+[script]
+tz = "America/New_York"
+start_hhmm = 930
+end_hhmm = 1500
+flat_hhmm = 1555
+atr_period = 14
+stop_atr = 2.0
+target_r = 2.0
+channel = 40
+

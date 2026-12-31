@@ -1,0 +1,43 @@
+{
+ "schema": 1,
+ "engine_rev": "fixture",
+ "strategy_file": "strategies/trend-v2/trend_v2.toml",
+ "fill_file": "strategies/fill/market_hybrid_a.toml",
+ "run_from": "2026-07-14",
+ "run_to": "2026-07-14",
+ "warmup_days": 10,
+ "trace_from": "2026-07-14T12:30:00",
+ "trace_to": "2026-07-14T15:29:00",
+ "detail": "basic",
+ "sidecar": "data/backtest_trades.json",
+ "sidecar_sha256": "fixture",
+ "assets": {
+  "xyz:SP500": {
+   "file": "xyz_SP500.trace.jsonl",
+   "records": 84,
+   "bytes": 19106,
+   "truncated_at": null
+  }
+ },
+ "snap_level_fields": [
+  "lid",
+  "price",
+  "side",
+  "source",
+  "ltf",
+  "lts",
+  "touch",
+  "sig",
+  "decay",
+  "last_touch",
+  "developing"
+ ],
+ "snap_dev_fields": [
+  "lid",
+  "tf",
+  "start_ts",
+  "extreme",
+  "extreme_ts",
+  "count"
+ ]
+}

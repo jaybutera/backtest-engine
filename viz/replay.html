@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.ico?v=1" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/favicon.svg?v=1" type="image/svg+xml" sizes="any">
+<title>Replay</title>
+<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="replay.css">
+</head>
+<body data-tab="chart" class="flow-off">
+  <header class="topbar">
+    <a class="brand" href="/">Trade Viz</a>
+    <nav class="pages" aria-label="Pages">
+      <a href="/">Trades</a>
+      <a href="/equity">Equity</a>
+      <a href="/replay" aria-current="page">Replay</a>
+    </nav>
+    <div class="tools">
+      <button id="flow-toggle" title="Collapse or show the diagram pane">Flow</button>
+      <button id="copy-link" title="Copy a link to this exact frame (L)">Link</button>
+      <button id="legend-btn" title="Legend and keys (?)">?</button>
+    </div>
+  </header>
+  <div class="rp-meta">
+        <span class="chip-s" id="diagram-name" hidden></span>
+        <select id="asset" aria-label="Asset"></select>
+        <span id="uid" class="bt-uid" title="trace run"></span>
+        <select id="tf" aria-label="Chart timeframe">
+          <option value="60">1m</option><option value="300">5m</option><option value="900">15m</option>
+          <option value="3600">1h</option><option value="14400">4h</option>
+        </select>
+        <span class="lv-fams" role="group" aria-label="Level families shown">
+          <button class="lv-fam on" data-fam="marks" aria-pressed="true" title="period marks: prior day / week / month highs and lows, session high and low, 9:30 open">marks<span class="n"></span></button>
+          <button class="lv-fam on" data-fam="swings" aria-pressed="true" title="swing highs and lows; equal swings merge into one level with a higher touch count">swings<span class="n"></span></button>
+          <button class="lv-fam on" data-fam="equal" aria-pressed="true" title="equal_highs / equal_lows from the 4-hour cluster scan of the last 500 bars">equal<span class="n"></span></button>
+        </span>
+        <span class="lv-fams" role="group" aria-label="Market structure">
+          <button id="ms-btn" class="lv-fam" aria-pressed="false" title="market structure: STH/ITH/LTH and lows">structure<span class="n"></span></button>
+        </span>
+        <span class="lv-fams" role="group" aria-label="Play focus">
+          <button id="focus-btn" class="lv-fam pf" aria-pressed="false" title="Show only one play">focus<span class="n"></span></button>
+        </span>
+        <span class="lv-fams" role="group" aria-label="Chart markers">
+          <button id="mk-btn" class="lv-fam on" aria-pressed="true" title="sweep arrows, trigger and ignored-sweep dots, crossing triangles, re-entry dots; off keeps trade fill and exit markers">markers</button>
+        </span>
+        <input id="goto" type="datetime-local" aria-label="Jump to (UTC)" title="jump to (UTC)">
+        <span id="stale" class="stale" hidden>trace is stale: sidecar changed since it was written</span>
+        <span id="link-mismatch" class="stale" hidden></span>
+        <span id="identity" class="identity" hidden></span>
+  </div>
+
+  <div class="tabs" role="tablist">
+    <button class="tab on" data-tab="chart" role="tab">Chart</button>
+    <button class="tab" data-tab="flow" role="tab">Flow</button>
+    <button class="tab" data-tab="context" role="tab">Context</button>
+  </div>
+
+  <main id="main" class="rp-main">
+    <section class="pane-chart" id="chart-pane">
+      <div id="chart"></div>
+      <div id="tip" class="tip" hidden></div>
+    </section>
+    <aside id="context" class="pane-context" tabindex="0" aria-label="Context strip">
+      <div class="cx-find"><input id="find" type="search" placeholder="find: 101 · S101 · D32 · run id" aria-label="Find a level, sweep or dev" spellcheck="false" autocomplete="off"><span id="find-msg" class="find-msg"></span></div>
+      <div id="context-body"></div>
+    </aside>
+    <div id="divider" class="divider" role="separator" aria-orientation="horizontal" title="drag to resize"></div>
+    <div class="runs-row">
+      <span class="lbl">runs this bar</span>
+      <div id="runs" class="runs" role="listbox" aria-label="Decision runs on this bar"></div>
+    </div>
+    <section class="pane-flow" id="flow-pane">
+      <div class="flow-head">
+        <div id="crumbs" class="crumbs"></div>
+        <div class="flow-ctl">
+          <button id="run-prev" title="previous bar of this run (↑)">◀ bar</button>
+          <button id="step-out" title="step out to the parent run (O)">out</button>
+          <button id="step-in" title="step into the child run (I)">in</button>
+          <button id="run-next" title="next bar of this run (↓)">bar ▶</button>
+        </div>
+      </div>
+      <div class="flow-body">
+        <div id="flow" class="flow" tabindex="0" aria-label="Decision diagram"></div>
+        <aside id="drawer" class="drawer"></aside>
+      </div>
+    </section>
+  </main>
+
+  <div class="transport" role="toolbar" aria-label="Replay transport">
+    <div class="tp-row">
+      <button id="home" title="trace start (Home)">|◀</button>
+      <button id="back" title="one bar back (←)">◀</button>
+      <button id="play" title="play / pause (Space)">▶</button>
+      <button id="fwd" title="one bar forward (→)">▶|</button>
+      <button id="end" title="trace end (End)">▶▶|</button>
+      <button id="next-ev" title="next bar with a trace event (E)">▶▶ event</button>
+      <select id="ev-filter" aria-label="What counts as an event">
+        <option value="any">any</option><option value="sweep">sweep</option><option value="trigger">trigger</option>
+        <option value="opp">opp</option><option value="trade">trade</option>
+      </select>
+      <button id="next-tr" title="next entry placed (T)">▶▶ trade</button>
+      <span class="tp-speed">
+        <span class="lbl">speed</span>
+        <input id="speed" type="range" min="-0.6931" max="5.2983" step="0.01" value="0" aria-label="Speed, bars per second">
+        <span id="speed-val" class="val">1×</span>
+        <button class="spd" data-s="1">1×</button><button class="spd" data-s="5">5×</button><button class="spd" data-s="20">20×</button><button class="spd" data-s="100">100×</button>
+      </span>
+    </div>
+    <div class="tp-row info">
+      <span id="clock" class="clock"></span>
+      <span class="lamps" aria-label="Timeframes closing on this bar">
+        <span class="lamp" data-tf="1m">1m</span><span class="lamp" data-tf="5m">5m</span><span class="lamp" data-tf="15m">15m</span><span class="lamp" data-tf="1h">1h</span><span class="lamp" data-tf="4h">4h</span>
+      </span>
+      <button id="events" class="events">0 events</button>
+    </div>
+  </div>
+
+  <div id="legend" class="legend" hidden role="dialog" aria-label="Legend">
+    <div class="legend-box">
+      <div class="sect">Chart</div>
+      <div class="lg"><i class="sw" style="background:var(--ink)"></i>level sig ≥ 4 · PDH PWH PMH · label source + sig</div>
+      <div class="lg"><i class="sw" style="background:var(--dim)"></i>level sig 3-3.5 · session, equal, 9:30 open</div>
+      <div class="lg"><i class="sw" style="background:#4a4a48"></i>level sig &lt; 3 · swings, FVG CE, OB · label on hover</div>
+      <div class="lg"><i class="sw" style="background:#4dd0e1"></i>sweep · outlined while developing, filled when final</div>
+      <div class="lg"><i class="sw" style="background:#58a6ff"></i>m1 FVG</div>
+      <div class="lg"><i class="sw" style="background:#c792ea"></i>m2 IFVG</div>
+      <div class="lg"><i class="sw" style="background:#ff9d52"></i>m3 breaker</div>
+      <div class="lg"><i class="sw" style="background:var(--skip)"></i>admit skip, with reason</div>
+      <div class="lg"><i class="sw" style="background:var(--shu)"></i>selected run and its parents (level, sweep, dev)</div>
+      <div class="lg"><i class="sw" style="background:#ffd84d"></i>what the diagram's current step refers to · levels, sweep, FVG box, zone, entry/stop/TP · listed top left</div>
+      <div class="lg">structure (header) · cycles off / IT+ / ST+ / LT+: STH/STL small grey ticks, ITH/ITL amber, LTH/LTL cyan, T4+ white; an LT+ point draws a dotted line to the clock while intact and stops where it was taken; ITs draw that line only for the two most recent intact per side (or on hover); a point taken by the clock is faint and struck through; the chart's own timeframe only</div>
+      <div class="lg">marks · swings · equal (header) · show or hide a level family; the count is active levels in it at the clock; a hidden level still draws while hovered or selected; the frame link carries the choice</div>
+      <div class="lg">focus (header, F) · draws only the ticked plays: each one's sweep and swept level, structure break, FVG box, target and trade; every other level, sweep, box and trade is hidden. Tick plays in the Plays list on the right; F with nothing ticked focuses the selected run's play. A decision opened from a trade starts focused on that trade's play. The frame link carries play= (and focus=off when toggled off)</div>
+      <div class="lg">Plays (right panel) · setups live at the clock or finished in the last 30 candles, open trades first; the swatch is the setup's colour on the chart; watching = swept, no structure break yet</div>
+      <div class="sect">Diagram</div>
+      <div class="lg">35 % · not visited this bar</div>
+      <div class="lg">left bar + ✓ · passed</div>
+      <div class="lg"><i class="sw" style="background:var(--skip)"></i>✕ · run ended here (skip, dead, ignored, dropped)</div>
+      <div class="lg"><i class="sw" style="background:var(--win)"></i>take()</div>
+      <div class="lg"><i class="sw" style="border:2px solid var(--shu)"></i>current step</div>
+      <div class="sect">Keys</div>
+      <div class="lg keys">Space play · ← → bar · Home End · E next event · T next trade · 1 2 3 4 speed ·
+        F focus · D / C diagram / chart emphasis · [ ] run · ↑ ↓ run's bar · I / O step in / out · PgUp PgDn node · L copy frame link · ? legend</div>
+    </div>
+  </div>
+
+<script src="steps.js"></script>
+<script src="overlay.js"></script>
+<script src="diagram.js"></script>
+<script src="replay.js"></script>
+</body>
+</html>

@@ -1,9 +1,9 @@
 #!/usr/bin/env -S uv run --script
 """Run a strategy preset over a grid of [script] parameters and rank the results.
 
-    uv run scripts/sweep.py config/strategy/rsi_atr.toml \
-        --set tf_secs=900,1800,3600 --set ema_period=100,200 --set rr=2.0,2.5,3.0 \
-        --from 2019-09-01 -- -a ES --warmup-days 60
+    uv run scripts/sweep.py config/strategy/example_rhai.toml \
+        --set ma_fast=10,20,30 --set ma_slow=60,120 --set ma_stop_atr_mult=1.5,2.0 \
+        -- -a SYNTH
 
 Every combination gets its own temporary preset (the base file with the
 named `[script]` keys replaced, in the shared table and in every

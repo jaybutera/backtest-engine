@@ -1,0 +1,26 @@
+{
+ "label": "fixture | xyz:SP500 | stub sidecar for tests/fixtures/trace",
+ "opportunities_seen": 2,
+ "opportunities_taken": 1,
+ "total_r_pnl": -1.19,
+ "trades": [
+  {
+   "asset": "xyz:SP500",
+   "closed_at": "2026-07-14T14:10:00",
+   "direction": "bull",
+   "entry": 6254.0,
+   "fee_r": 0.19,
+   "fill": 6254.0,
+   "filled_at": "2026-07-14T13:34:00",
+   "opened_at": "2026-07-14T13:33:00",
+   "opportunity_id": "v2_xyz:SP500_7",
+   "r_pnl": -1.19,
+   "result": "loss",
+   "score": 9.11,
+   "signal_type": "v2_model_1_fvg_bull",
+   "stop": 6249.25,
+   "timeframe": "1m",
+   "tp": 6266.25
+  }
+ ]
+}
