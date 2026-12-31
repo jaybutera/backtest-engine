@@ -324,6 +324,16 @@ pub struct FvgCfg {
     /// How many extra to fill past the cap so capping is not per-bar work.
     #[serde(default = "d_50", deserialize_with = "lenient::i64")]
     pub cap_overshoot: i64,
+    /// Build bear gaps with their edges the right way round: near = the gap
+    /// bottom (c3.high, the side a retrace from below reaches first), far =
+    /// the top (c1.low). Off (the default) keeps the historical construction,
+    /// which gave bear gaps the bull edge order (near = top, far = bottom):
+    /// bear entries rested at the far side of the gap and a bear gap counted
+    /// as inverted on the first body into its bottom. The bear IFVG spawned
+    /// from an inverted bull gap is mirrored the same way. Off is
+    /// byte-identical to the engine before this knob.
+    #[serde(default)]
+    pub mirrored_bear_edges: bool,
 }
 
 /// The ranked draw-on-liquidity map.
@@ -1919,13 +1929,16 @@ impl Scanner {
 
     fn fvg_add(&mut self, sig: &Signal) {
         let id = self.fvgs.len() as i64;
+        let mirrored = self.cfg.fvg.mirrored_bear_edges && sig.dir == Direction::Bear;
         let f = Fvg {
             id,
             dir: sig.dir,
             tf: sig.tf,
             ts: sig.ts,
-            near: sig.level_end,
-            far: sig.level,
+            // Bull: level = c1.high (bottom), level_end = c3.low (top).
+            // Bear: level = c3.high (bottom), level_end = c1.low (top).
+            near: if mirrored { sig.level } else { sig.level_end },
+            far: if mirrored { sig.level_end } else { sig.level },
             ce: (sig.level + sig.level_end) / 2.0,
             status: FvgStatus::Unmitigated,
             is_inverted_kind: false,
@@ -2009,6 +2022,7 @@ impl Scanner {
         let body_low = c.open.min(c.close);
         let body_high = c.open.max(c.close);
         let ts = secs(c);
+        let mirror_bear = self.cfg.fvg.mirrored_bear_edges;
         for idx in act {
             let (dir, near, far, ce, status) = {
                 let f = &self.fvgs[idx];
@@ -2020,13 +2034,16 @@ impl Scanner {
                         self.fvgs[idx].status = FvgStatus::Inverted;
                         self.trace_fvg("fvg.status", idx, "inverted");
                         let id = self.fvgs.len() as i64;
+                        // The bear IFVG is approached from below: mirrored,
+                        // its near edge is the bull gap's bottom (far).
+                        let (inear, ifar) = if mirror_bear { (far, near) } else { (near, far) };
                         let fi = self.fvg_push(Fvg {
                             id,
                             dir: Direction::Bear,
                             tf: c.timeframe,
                             ts,
-                            near,
-                            far,
+                            near: inear,
+                            far: ifar,
                             ce: (near + far) / 2.0,
                             status: FvgStatus::Unmitigated,
                             is_inverted_kind: true,
@@ -2768,6 +2785,7 @@ mod tests {
             fvg: FvgCfg {
                 cap: 500,
                 cap_overshoot: 50,
+                mirrored_bear_edges: false,
             },
             draw: Some(DrawCfg {
                 enabled: true,
@@ -2907,6 +2925,96 @@ mod tests {
         let inv = sc.fvgs_since(tf_id("1m"), Direction::Bear, true, 0);
         assert_eq!(inv.len(), 1);
         assert_eq!(inv[0].near, 103.0);
+    }
+
+    fn mirrored_cfg(on: bool) -> ScannerCfg {
+        let mut c = cfg();
+        c.fvg.mirrored_bear_edges = on;
+        c
+    }
+
+    /// A bearish gap: c1 low 99 > c3 high 97, so the gap is 97..99.
+    fn bear_gap(sc: &mut Scanner) {
+        sc.process(&candle(60, 100.0, 101.0, 99.0, 99.5));
+        sc.process(&candle(120, 99.5, 102.0, 98.5, 98.8));
+        sc.process(&candle(180, 96.5, 97.0, 96.0, 96.5));
+    }
+
+    #[test]
+    fn bear_gap_edges_legacy_and_mirrored() {
+        // Off: the historical construction (near = top, far = bottom).
+        let mut sc = Scanner::new(mirrored_cfg(false));
+        bear_gap(&mut sc);
+        let f = sc.fvgs_since(tf_id("1m"), Direction::Bear, false, 0);
+        assert_eq!(f.len(), 1);
+        assert_eq!((f[0].near, f[0].far), (99.0, 97.0));
+        assert_eq!(f[0].c1_stop, Some(101.0));
+        // On: near = the bottom a retrace from below reaches first.
+        let mut sc = Scanner::new(mirrored_cfg(true));
+        bear_gap(&mut sc);
+        let f = sc.fvgs_since(tf_id("1m"), Direction::Bear, false, 0);
+        assert_eq!(f.len(), 1);
+        assert_eq!((f[0].near, f[0].far), (97.0, 99.0));
+        assert_eq!(f[0].ce, 98.0);
+        assert_eq!(f[0].c1_stop, Some(101.0));
+    }
+
+    #[test]
+    fn legacy_bear_gap_inverts_on_a_body_into_its_bottom() {
+        let mut sc = Scanner::new(mirrored_cfg(false));
+        bear_gap(&mut sc);
+        // Body 96.8..97.5 pokes above the bottom (97) only.
+        sc.process(&candle(240, 96.8, 97.6, 96.7, 97.5));
+        assert_eq!(sc.fvg(0).unwrap().status, FvgStatus::Inverted);
+    }
+
+    #[test]
+    fn mirrored_bear_gap_mitigates_then_inverts_through_its_top() {
+        let mut sc = Scanner::new(mirrored_cfg(true));
+        bear_gap(&mut sc);
+        // Same body into the bottom, wick past the CE (98): mitigated only.
+        sc.process(&candle(240, 96.8, 98.2, 96.7, 97.5));
+        assert_eq!(sc.fvg(0).unwrap().status, FvgStatus::Mitigated);
+        // A body closing above the top (99) inverts it into a bull IFVG with
+        // the bull edge order (near = top, far = bottom).
+        sc.process(&candle(300, 98.0, 99.8, 97.9, 99.5));
+        assert_eq!(sc.fvg(0).unwrap().status, FvgStatus::Inverted);
+        // (The 240 bar also formed a small bear gap that inverts here too;
+        // the one spawned from the 97..99 gap is the one checked.)
+        let inv = sc.fvgs_since(tf_id("1m"), Direction::Bull, true, 0);
+        assert!(inv.iter().any(|f| (f.near, f.far) == (99.0, 97.0)), "{inv:?}");
+    }
+
+    #[test]
+    fn mirrored_bull_inversion_spawns_a_bottom_near_bear_ifvg() {
+        for (on, want) in [(false, (103.0, 101.0)), (true, (101.0, 103.0))] {
+            let mut sc = Scanner::new(mirrored_cfg(on));
+            sc.process(&candle(60, 100.0, 101.0, 99.0, 100.5));
+            sc.process(&candle(120, 100.5, 101.5, 98.0, 101.0));
+            sc.process(&candle(180, 103.0, 104.0, 103.0, 103.5));
+            // Bull gaps are unaffected by the knob.
+            let f = sc.fvgs_since(tf_id("1m"), Direction::Bull, false, 0);
+            assert_eq!((f[0].near, f[0].far), (103.0, 101.0));
+            sc.process(&candle(240, 103.0, 103.0, 100.0, 100.5));
+            let inv = sc.fvgs_since(tf_id("1m"), Direction::Bear, true, 0);
+            assert_eq!(inv.len(), 1);
+            assert_eq!((inv[0].near, inv[0].far), want, "mirrored = {on}");
+        }
+    }
+
+    #[test]
+    fn the_knob_parses_from_a_script_map_and_defaults_off() {
+        let m = |extra: &str| {
+            let src = format!(
+                r#"#{{ primitives: #{{ atr_period: 14, swing_lookback: 5, fvg_min_gap_pct: 0, structure_min_displacement_atr: 1 }},
+                     significance: #{{}}, levels: #{{ cluster_atr_tolerance: 0.3, decay_candles: 500 }},
+                     sweep: #{{ noise_atr: 1.0, max_multi_candle: 3 }}, fvg: #{{ cap: 500 {extra} }} }}"#
+            );
+            let d: rhai::Dynamic = rhai::Engine::new().eval(&src).unwrap();
+            rhai::serde::from_dynamic::<ScannerCfg>(&d).unwrap()
+        };
+        assert!(!m("").fvg.mirrored_bear_edges);
+        assert!(m(", mirrored_bear_edges: true").fvg.mirrored_bear_edges);
     }
 
     #[test]
